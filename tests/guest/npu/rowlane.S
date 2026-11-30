@@ -2,9 +2,9 @@
 
 # Self-checking ROW_LANE_MOVE image: programs configs and descriptors,
 # then exercises Acc <-> Vec32 row insert/extract and lane
-# extract/insert/broadcast (immediate and scalar index forms).
-# Every stage stores results back to memory and checks them with scalar
-# loads. Ends with ebreak: a0 = 0 pass, a0 = N identifies the failing check.
+# insert/broadcast (immediate and scalar index forms).
+# Every stage stores results back to memory and checks them with scalar loads.
+# At ebreak, a0 = 0 means success and a nonzero a0 identifies the failing stage.
 #
 # Buffer addresses go through lla (pc-relative): the image is loaded at
 # 0x80000000, where medlow's %hi/%lo expansion would sign-extend bit 31.
@@ -61,24 +61,26 @@ _start:
     li        x5, 4
     bne       x4, x5, fail
 
-    # vextract x5, v0[0] = 3; vinsert v0[x9], x6 with x9 = 1, x6 = -1 writes
-    # the low 32 bits (0xFFFFFFFF) into lane 1; vbroadcast v1, v0[0] = {3, 3}.
-    VEXTRACT  5, 0, 0
-    li        x7, 3
-    li        a0, 3
-    bne       x5, x7, fail
+    # vinsert v0[x9], x6 writes the low 32 bits of x6 into lane 1.
     li        x6, -1
     li        x9, 1
-    LANE_MOVE 1, 1, 9, 6, 0   # vinsert v0[x9], x6
+    ROW_MOVE  1, 3, 9, 6, 0
     VSTORE    0
     lla       x3, dstbuf32
     FENCE_MEM
+    li        a0, 3
+    lwu       x4, 0(x3)
+    li        x5, 3
+    bne       x4, x5, fail
     lwu       x4, 4(x3)
     li        x5, 0xFFFFFFFF
     bne       x4, x5, fail
+
+    # vbroadcast v1, v0[0] produces {3, 3}.
     VBROADCAST 1, 0, 0
     VSTORE    1
     FENCE_MEM
+    li        a0, 4
     lwu       x4, 0(x3)
     li        x5, 3
     bne       x4, x5, fail

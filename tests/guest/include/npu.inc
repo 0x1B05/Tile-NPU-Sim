@@ -251,7 +251,7 @@
 # ROW_LANE_MOVE (R4), mirroring NpuR4 in src/decode/encoding.h:
 #   [31:28] major4 = 3  [27:26] reserved(0)  [25] IS  [24:22] funct3
 #   [21:17] reserved(0)  [16:12] index5  [11:7] S5  [6:2] D5  [1:0] q = 01
-# funct3: 000 ainsert.row, 001 aextract.row, 010 vextract,
+# funct3: 000 ainsert.row, 001 aextract.row, 010 reserved,
 #         011 vinsert, 100 vbroadcast.
 # IS = 0: index5 is an immediate index; IS = 1: index5 names xS.
 .macro ROW_MOVE is, funct3, index5, s5, d5
@@ -266,21 +266,12 @@
     ROW_MOVE 0, 1, \idx, \s5, \d5
 .endm
 
-# Lane forms of ROW_LANE_MOVE: local funct3 0/1/2 maps to 010/011/100.
-.macro LANE_MOVE is, funct3, index5, s5, d5
-    .word ((3 << 28) | (\is << 25) | ((\funct3 + 2) << 22) | (\index5 << 12) | (\s5 << 7) | (\d5 << 2) | 1)
-.endm
-
-.macro VEXTRACT xd, s5, idx
-    LANE_MOVE 0, 0, \idx, \s5, \xd
-.endm
-
 .macro VINSERT d5, idx, xs
-    LANE_MOVE 0, 1, \idx, \xs, \d5
+    ROW_MOVE 0, 3, \idx, \xs, \d5
 .endm
 
 .macro VBROADCAST d5, s5, idx
-    LANE_MOVE 0, 2, \idx, \s5, \d5
+    ROW_MOVE 0, 4, \idx, \s5, \d5
 .endm
 
 # E_UNARY (R2), mirroring NpuR2 in src/decode/encoding.h:

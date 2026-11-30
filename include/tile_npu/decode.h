@@ -18,7 +18,7 @@ struct DecodedScalarInstr {
 // clang-format off
 using DecodedNpuInstr = std::variant<
     // Memory access and movement.
-    MblkInstr, FillInstr, MoveInstr, RowInstr, LaneExtractInstr, LaneInsertInstr, LaneBroadcastInstr,
+    MblkInstr, FillInstr, MoveInstr, RowInstr, LaneInsertInstr, LaneBroadcastInstr,
     // Matrix and elementwise arithmetic.
     MmaInstr, VmmaInstr, AdequantInstr, VdequantInstr,
     EbinInstr, EunInstr, CmpInstr, BcastInstr, Er4Instr, MaskInstr,

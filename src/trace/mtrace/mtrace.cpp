@@ -99,15 +99,6 @@ void emit_write(MtraceRecorder &trace, std::string_view op, TraceEndpoint dst) {
   trace.emit(std::move(event));
 }
 
-void emit_read(MtraceRecorder &trace, std::string_view op, TraceEndpoint src) {
-  TraceEvent event;
-  event.type = TraceEventType::move;
-  event.op = op;
-  event.src[0] = src;
-  event.src_count = 1;
-  trace.emit(std::move(event));
-}
-
 void emit_compute(MtraceRecorder &trace, std::string_view op, const TraceEvent &event,
                   std::uint32_t macs = 0) {
   TraceEvent out = event;
@@ -250,11 +241,6 @@ void trace_npu_dataflow(const DecodedNpuInstr &instr, const State &state, Mtrace
             } else {
               emit_move(trace, "aextract.row", matrix, vector);
             }
-          },
-          [&](const LaneExtractInstr &i) {
-            const auto &config = state.vc[i.src.index];
-            emit_read(trace, "vextract",
-                      vector_endpoint(i.src.index, 1, trace_elem_bytes(config.dtype), "src"));
           },
           [&](const LaneInsertInstr &i) {
             const auto &config = state.vc[i.dest.index];

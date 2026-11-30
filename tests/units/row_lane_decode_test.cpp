@@ -16,7 +16,6 @@ using namespace tile_npu::test;
 namespace {
 
 using tile_npu::LaneBroadcastInstr;
-using tile_npu::LaneExtractInstr;
 using tile_npu::LaneInsertInstr;
 using tile_npu::NpuDomain;
 using tile_npu::RowInstr;
@@ -65,20 +64,11 @@ void check_lane_cases(const std::array<LaneCase, N> &cases) {
     const std::string what = std::string("decode ") + test.name + " (" + to_hex(test.word) + ")";
     const auto &decoded = expect_npu<Instr>(result, what);
     check_index(decoded.index, test.index, test.index_is_scalar, what);
-    if constexpr (std::is_same_v<Instr, LaneExtractInstr>) {
-      check_eq(decoded.dest.index, test.dst, what + ": dst");
+    check_eq(decoded.dest.domain, test.vector_domain, what + ": dst domain");
+    check_eq(decoded.dest.index, test.dst, what + ": dst");
+    check_eq(decoded.src.index, test.src, what + ": src");
+    if constexpr (std::is_same_v<Instr, LaneBroadcastInstr>) {
       check_eq(decoded.src.domain, test.vector_domain, what + ": src domain");
-      check_eq(decoded.src.index, test.src, what + ": src");
-    } else if constexpr (std::is_same_v<Instr, LaneInsertInstr>) {
-      check_eq(decoded.dest.domain, test.vector_domain, what + ": dst domain");
-      check_eq(decoded.dest.index, test.dst, what + ": dst");
-      check_eq(decoded.src.index, test.src, what + ": src");
-    } else {
-      static_assert(std::is_same_v<Instr, LaneBroadcastInstr>);
-      check_eq(decoded.dest.domain, test.vector_domain, what + ": dst domain");
-      check_eq(decoded.dest.index, test.dst, what + ": dst");
-      check_eq(decoded.src.domain, test.vector_domain, what + ": src domain");
-      check_eq(decoded.src.index, test.src, what + ": src");
     }
   }
 }
@@ -88,7 +78,7 @@ void check_lane_cases(const std::array<LaneCase, N> &cases) {
 TEST_CASE(row_move_decode) {
   constexpr std::array cases{
       RowCase{.name = "ainsert.row a15[0], v0",
-              .word = make_row_move(false, 0, 0, 0, 15),
+              .word = make_row_lane_move(false, 0, 0, 0, 15),
               .op = RowOp::insert,
               .matrix_domain = NpuDomain::acc,
               .matrix = 15,
@@ -96,7 +86,7 @@ TEST_CASE(row_move_decode) {
               .vector = 0,
               .index = 0},
       RowCase{.name = "aextract.row v31, a2[31]",
-              .word = make_row_move(false, 1, 31, 2, 31),
+              .word = make_row_lane_move(false, 1, 31, 2, 31),
               .op = RowOp::extract,
               .matrix_domain = NpuDomain::acc,
               .matrix = 2,
@@ -108,17 +98,9 @@ TEST_CASE(row_move_decode) {
 }
 
 TEST_CASE(lane_move_decode) {
-  constexpr std::array extract_cases{
-      LaneCase{.name = "vextract x3, v4[2]",
-               .word = make_lane_move(false, 0, 2, 4, 3),
-               .vector_domain = NpuDomain::vec32,
-               .dst = 3,
-               .src = 4,
-               .index = 2},
-  };
   constexpr std::array insert_cases{
       LaneCase{.name = "vinsert v5[6], x9",
-               .word = make_lane_move(false, 1, 6, 9, 5),
+               .word = make_row_lane_move(false, 3, 6, 9, 5),
                .vector_domain = NpuDomain::vec32,
                .dst = 5,
                .src = 9,
@@ -126,14 +108,13 @@ TEST_CASE(lane_move_decode) {
   };
   constexpr std::array broadcast_cases{
       LaneCase{.name = "vbroadcast v3, v4[x8]",
-               .word = make_lane_move(true, 2, 8, 4, 3),
+               .word = make_row_lane_move(true, 4, 8, 4, 3),
                .vector_domain = NpuDomain::vec32,
                .dst = 3,
                .src = 4,
                .index = 8,
                .index_is_scalar = true},
   };
-  check_lane_cases<LaneExtractInstr>(extract_cases);
   check_lane_cases<LaneInsertInstr>(insert_cases);
   check_lane_cases<LaneBroadcastInstr>(broadcast_cases);
 }
@@ -141,16 +122,17 @@ TEST_CASE(lane_move_decode) {
 TEST_CASE(row_lane_decode_rejects_reserved) {
   constexpr std::array cases{
       // [27:26] are reserved and must be 0; reserved5 must be 0.
-      DecodeCase{"row bit26 reserved", make_move(false, 0, 0, 0, 0) | (1u << 26)},
-      DecodeCase{"row bit27 reserved", make_move(false, 0, 0, 0, 0) | (1u << 27)},
-      DecodeCase{"reserved5", make_move(false, 0, 0, 0, 0) | (1u << 17)},
-      // ROW_LANE_MOVE defines funct3 000..100.
-      DecodeCase{"funct3 101", make_move(false, 5, 0, 0, 0)},
-      DecodeCase{"funct3 110", make_move(false, 6, 0, 0, 0)},
-      DecodeCase{"funct3 111", make_move(false, 7, 0, 0, 0)},
+      DecodeCase{"row bit26 reserved", make_row_lane_move(false, 0, 0, 0, 0) | (1u << 26)},
+      DecodeCase{"row bit27 reserved", make_row_lane_move(false, 0, 0, 0, 0) | (1u << 27)},
+      DecodeCase{"reserved5", make_row_lane_move(false, 0, 0, 0, 0) | (1u << 17)},
+      DecodeCase{"funct3 010 with immediate lane", 0x3080220du}, // Former vextract x3, v4[2].
+      DecodeCase{"funct3 010 with scalar lane", 0x3280220du},    // Former vextract x3, v4[x2].
+      DecodeCase{"funct3 101", make_row_lane_move(false, 5, 0, 0, 0)},
+      DecodeCase{"funct3 110", make_row_lane_move(false, 6, 0, 0, 0)},
+      DecodeCase{"funct3 111", make_row_lane_move(false, 7, 0, 0, 0)},
       // Acc has 16 registers; a16+ is a reserved encoding.
-      DecodeCase{"ainsert.row a16", make_move(false, 0, 0, 0, 16)},
-      DecodeCase{"aextract.row a16", make_move(false, 1, 0, 16, 0)},
+      DecodeCase{"ainsert.row a16", make_row_lane_move(false, 0, 0, 0, 16)},
+      DecodeCase{"aextract.row a16", make_row_lane_move(false, 1, 0, 16, 0)},
   };
   expect_illegal(cases);
 }

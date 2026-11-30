@@ -259,10 +259,6 @@ std::string npu_instr(const DecodedNpuInstr &instr) {
             }
             return out.str();
           },
-          [](const LaneExtractInstr &i) {
-            return "vextract " + x_reg(i.dest.index) + ", " + npu_reg(i.src) + "[" +
-                   index_operand(i.index) + "]";
-          },
           [](const LaneInsertInstr &i) {
             return "vinsert " + npu_reg(i.dest) + "[" + index_operand(i.index) + "], " +
                    x_reg(i.src.index);

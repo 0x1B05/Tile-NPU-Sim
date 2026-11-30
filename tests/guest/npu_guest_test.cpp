@@ -96,8 +96,8 @@ TEST_CASE(npu_guest_init) {
 
 TEST_CASE(npu_guest_rowlane) {
   // tests/guest/npu/rowlane.S exercises Acc <-> Vec32 row insert/extract and
-  // lane extract/insert/broadcast with store-back checks. It reaches ebreak
-  // with a0 = 0 on success; a failing check reports its stage in a0.
+  // lane insert/broadcast with store-back checks. At ebreak, a0 = 0 means
+  // success and a nonzero a0 identifies the failing stage.
   check_guest_image("rowlane", 1024);
 }
 

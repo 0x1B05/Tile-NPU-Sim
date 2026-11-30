@@ -6,7 +6,6 @@
 #include "utils/common.h"
 
 #include <cstddef>
-#include <cstdint>
 
 namespace tile_npu {
 namespace {
@@ -31,29 +30,6 @@ template <RowOp Op> ExecuteResult row_copy(const RowInstr &instr, State &state) 
       vector[col] = matrix.at(row, col);
     }
   }
-  return {.status = StepStatus::retired};
-}
-
-// Scalar extract extension by the source dtype: i8/i32 sign-extend,
-// u8/u32 zero-extend, f32 writes the raw bits into the low half.
-std::uint64_t extend_element(DType dtype, std::uint32_t raw) {
-  switch (dtype) {
-  case DType::i8:
-    return static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int8_t>(raw)));
-  case DType::i32:
-    return static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(raw)));
-  default: return raw;
-  }
-}
-
-ExecuteResult lane_extract(const LaneExtractInstr &instr, State &state) {
-  const auto lane = resolve_index(instr.index, state);
-  const auto &config = state.vc[instr.src.index];
-  if (!valid_domain_config(config) || lane >= config.len) {
-    return config_error();
-  }
-  state.scalar.write_x(instr.dest.index,
-                       extend_element(config.dtype, state.v[instr.src.index][lane]));
   return {.status = StepStatus::retired};
 }
 
@@ -95,10 +71,6 @@ ExecuteResult execute(const RowInstr &instr, State &state) {
   default: break;
   }
   unreachable("execute_row_move with an unknown operation");
-}
-
-ExecuteResult execute(const LaneExtractInstr &instr, State &state) {
-  return lane_extract(instr, state);
 }
 
 ExecuteResult execute(const LaneInsertInstr &instr, State &state) {

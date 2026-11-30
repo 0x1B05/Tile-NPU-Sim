@@ -36,7 +36,6 @@ std::optional<DecodedInstr> decode_fillx(std::uint32_t word);
 std::optional<DecodedInstr> decode_move_copy(std::uint32_t word);
 std::optional<DecodedInstr> decode_row_insert(std::uint32_t word);
 std::optional<DecodedInstr> decode_row_extract(std::uint32_t word);
-std::optional<DecodedInstr> decode_lane_extract(std::uint32_t word);
 std::optional<DecodedInstr> decode_lane_insert(std::uint32_t word);
 std::optional<DecodedInstr> decode_lane_broadcast(std::uint32_t word);
 

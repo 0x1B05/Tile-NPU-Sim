@@ -89,7 +89,7 @@ std::optional<DecodedInstr> decode_move_copy(std::uint32_t word) {
 // IS: 0 = immediate index, 1 = Scalar register in index5.
 // funct3: 000 ainsert.row (vector S5 -> matrix D5),
 //         001 aextract.row (matrix S5 -> vector D5),
-//         010 vextract (vector S5 -> Scalar D5),
+//         010 reserved,
 //         011 vinsert (Scalar S5 -> vector D5),
 //         100 vbroadcast (vector S5 -> vector D5); 101..111 reserved.
 template <RowOp Op> std::optional<DecodedInstr> decode_row_move(std::uint32_t word) {
@@ -123,13 +123,7 @@ template <typename Instr> std::optional<DecodedInstr> decode_lane_move(std::uint
   const auto f = encoding::NpuR4::from(word);
   constexpr auto VECTOR_DOMAIN = NpuDomain::vec32;
   const auto index = decode_index(f.src2, (f.sel3 & 1) != 0);
-  if constexpr (std::is_same_v<Instr, LaneExtractInstr>) {
-    return DecodedNpuInstr{LaneExtractInstr{
-        .dest = {.index = f.dest},
-        .src = {.domain = VECTOR_DOMAIN, .index = f.src1},
-        .index = index,
-    }};
-  } else if constexpr (std::is_same_v<Instr, LaneInsertInstr>) {
+  if constexpr (std::is_same_v<Instr, LaneInsertInstr>) {
     return DecodedNpuInstr{LaneInsertInstr{
         .dest = {.domain = VECTOR_DOMAIN, .index = f.dest},
         .src = {.index = f.src1},
@@ -143,10 +137,6 @@ template <typename Instr> std::optional<DecodedInstr> decode_lane_move(std::uint
         .index = index,
     }};
   }
-}
-
-std::optional<DecodedInstr> decode_lane_extract(std::uint32_t word) {
-  return decode_lane_move<LaneExtractInstr>(word);
 }
 
 std::optional<DecodedInstr> decode_lane_insert(std::uint32_t word) {

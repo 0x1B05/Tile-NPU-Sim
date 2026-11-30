@@ -124,11 +124,6 @@ bool valid_structure(const RowInstr &instr) {
   }
 }
 
-bool valid_structure(const LaneExtractInstr &instr) {
-  return in_range(instr.dest) && instr.src.domain == NpuDomain::vec32 && in_range(instr.src) &&
-         index_in_range(instr.index);
-}
-
 bool valid_structure(const LaneInsertInstr &instr) {
   return instr.dest.domain == NpuDomain::vec32 && in_range(instr.dest) && in_range(instr.src) &&
          index_in_range(instr.index);

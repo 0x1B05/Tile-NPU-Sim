@@ -95,12 +95,6 @@ struct RowInstr {
   IndexOperand index = ImmediateIndex{};
 };
 
-struct LaneExtractInstr {
-  ScalarRegister dest{};
-  NpuRegister src{};
-  IndexOperand index = ImmediateIndex{};
-};
-
 struct LaneInsertInstr {
   NpuRegister dest{};
   ScalarRegister src{};
