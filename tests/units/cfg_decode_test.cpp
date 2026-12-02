@@ -177,9 +177,9 @@ TEST_CASE(cfg_decode_field_codes_by_register_type) {
   constexpr std::array ac_fields{ConfigField::dtype, ConfigField::rows, ConfigField::cols,
                                  ConfigField::layout};
   constexpr std::array vc_fields{ConfigField::dtype, ConfigField::len};
-  constexpr std::array tm_fields{ConfigField::base_addr, ConfigField::row_stride_bytes,
-                                 ConfigField::col_stride_bytes, ConfigField::transform,
-                                 ConfigField::flags};
+  static constexpr std::array tm_fields{ConfigField::base_addr, ConfigField::row_stride_bytes,
+                                        ConfigField::flags, ConfigField::transform};
+  constexpr std::span am_fields{tm_fields.data(), std::size_t{3}};
   constexpr std::array vm_fields{ConfigField::base_addr, ConfigField::stride_bytes,
                                  ConfigField::flags};
   const std::array registers{
@@ -187,7 +187,7 @@ TEST_CASE(cfg_decode_field_codes_by_register_type) {
       RegisterCase{"ac", ConfigRegType::ac, 0x5, 1, 0, ac_fields},
       RegisterCase{"vc", ConfigRegType::vc, 0x5, 2, 0, vc_fields},
       RegisterCase{"tm", ConfigRegType::tm, 0x6, 0, 1, tm_fields},
-      RegisterCase{"am", ConfigRegType::am, 0x6, 1, 1, tm_fields},
+      RegisterCase{"am", ConfigRegType::am, 0x6, 1, 1, am_fields},
       RegisterCase{"vm", ConfigRegType::vm, 0x6, 2, 1, vm_fields},
   };
   for (const auto &reg : registers) {

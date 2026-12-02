@@ -105,7 +105,6 @@ TraceMemory read_memory(Cursor &cursor, std::uint64_t &prev_addr) {
     memory.rows = cursor.u8();
     memory.cols = cursor.u8();
     memory.row_stride = static_cast<std::int32_t>(cursor.svarint());
-    memory.col_stride = static_cast<std::int32_t>(cursor.svarint());
   }
   return memory;
 }
@@ -175,7 +174,6 @@ TEST_CASE(mtrace_writer_roundtrip) {
   load.mem.rows = 2;
   load.mem.cols = 2;
   load.mem.row_stride = 2;
-  load.mem.col_stride = 1;
   load.mem.desc_kind = TraceDescriptorKind::tm;
   load.mem.desc_index = 0;
   writer(load);
@@ -228,7 +226,7 @@ TEST_CASE(mtrace_writer_roundtrip) {
   const auto data = out.str();
   Cursor cursor(data);
   check(cursor.take(4) == "MTRB", "magic");
-  check_eq(cursor.u16(), std::uint16_t{1}, "version");
+  check_eq(cursor.u16(), std::uint16_t{2}, "version");
   check_eq(cursor.u16(), std::uint16_t{1}, "flags");
   check_eq(cursor.u32(), std::uint32_t{16}, "header size");
   check_eq(cursor.u32(), std::uint32_t{0}, "reserved");
@@ -276,7 +274,6 @@ TEST_CASE(mtrace_writer_roundtrip) {
   check_eq(events[0].mem.kind, TraceMemoryKind::block, "load block pattern");
   check_eq(events[0].mem.addr, std::uint64_t{0x81000000}, "load address");
   check_eq(events[0].mem.row_stride, std::int32_t{2}, "load row stride");
-  check_eq(events[0].mem.col_stride, std::int32_t{1}, "load col stride");
   check_eq(events[0].mem.desc_index, std::uint8_t{0}, "load descriptor");
 
   check_eq(events[1].type, TraceEventType::compute, "mma type");

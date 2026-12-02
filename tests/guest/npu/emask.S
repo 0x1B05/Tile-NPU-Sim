@@ -19,11 +19,9 @@ _start:
     CFG_SETI  5, 1, 0, 2, 1
     CFG_SETI  5, 1, 1, 3, 1
     CFG_SETI  5, 1, 2, 3, 1
-    # am0/am1: row_stride = 12, col_stride = 4 (strides are in bytes)
+    # am0/am1: row_stride = 12 (strides are in bytes)
     CFG_SETI  6, 1, 1, 12, 0
-    CFG_SETI  6, 1, 2, 4, 0
     CFG_SETI  6, 1, 1, 12, 1
-    CFG_SETI  6, 1, 2, 4, 1
     # vc0/vc1: dtype = i32 (2), len = 4; vm0/vm1: stride = 4
     CFG_SETI  5, 2, 0, 2, 0
     CFG_SETI  5, 2, 1, 4, 0

@@ -119,16 +119,15 @@ std::string_view mblk_op_name(const MblkInstr &instr) {
   return "mblk";
 }
 
-TraceMemory block_memory(const MblkInstr &instr, const MatrixDescriptor &descriptor,
+TraceMemory block_memory(const MblkInstr &instr, std::uint64_t addr, std::int32_t row_stride,
                          std::uint8_t rows, std::uint8_t cols, std::uint8_t elem, bool transpose) {
   return {.kind = TraceMemoryKind::block,
           .region = TraceRegion::ram,
-          .addr = descriptor.base_addr,
+          .addr = addr,
           .elem = elem,
           .rows = rows,
           .cols = cols,
-          .row_stride = descriptor.row_stride_bytes,
-          .col_stride = descriptor.col_stride_bytes,
+          .row_stride = row_stride,
           .col_order = transpose,
           .desc_kind = descriptor_kind(instr.reg.domain),
           .desc_index = instr.reg.index};
@@ -153,15 +152,15 @@ std::uint64_t add_signed(std::uint64_t base, std::int64_t offset) {
 
 } // namespace
 
-void trace_matrix_move(MtraceRecorder &trace, const MblkInstr &instr,
-                       const MatrixDescriptor &descriptor, std::uint8_t rows, std::uint8_t cols,
+void trace_matrix_move(MtraceRecorder &trace, const MblkInstr &instr, std::uint64_t addr,
+                       std::int32_t row_stride, std::uint8_t rows, std::uint8_t cols,
                        std::uint8_t elem, bool transpose) {
   if (!trace.has_callback()) return;
   const auto bytes = static_cast<std::uint32_t>(rows) * cols * elem;
   const auto memory = memory_endpoint(bytes, elem);
   const auto reg = matrix_endpoint(instr.reg.domain, instr.reg.index, rows, cols, elem,
                                    is_store(instr.op) ? "src" : "dst");
-  const auto mem = block_memory(instr, descriptor, rows, cols, elem, transpose);
+  const auto mem = block_memory(instr, addr, row_stride, rows, cols, elem, transpose);
   if (is_store(instr.op)) {
     emit_move(trace, mblk_op_name(instr), reg, memory, mem);
   } else {
@@ -185,7 +184,7 @@ void trace_vector_move(MtraceRecorder &trace, const MblkInstr &instr,
 }
 
 void trace_gather_tile(MtraceRecorder &trace, const MblkInstr &instr,
-                       const MatrixDescriptor &descriptor, std::uint8_t indexed_rows,
+                       const TileDescriptor &descriptor, std::uint8_t indexed_rows,
                        std::uint8_t cols, std::uint8_t elem, const Vec32 &index) {
   if (!trace.has_callback()) return;
   const auto bytes = static_cast<std::uint32_t>(cols) * elem;
@@ -194,8 +193,7 @@ void trace_gather_tile(MtraceRecorder &trace, const MblkInstr &instr,
                                                            descriptor.row_stride_bytes);
     const auto memory = memory_endpoint(bytes, elem);
     const auto reg = matrix_endpoint(instr.reg.domain, instr.reg.index, 1, cols, elem, "dst");
-    const auto mem = linear_memory(instr, addr, cols, descriptor.col_stride_bytes, elem,
-                                   TraceDescriptorKind::tm);
+    const auto mem = linear_memory(instr, addr, cols, elem, elem, TraceDescriptorKind::tm);
     emit_move(trace, mblk_op_name(instr), memory, reg, mem);
   }
 }

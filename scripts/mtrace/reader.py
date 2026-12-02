@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import BinaryIO, Iterator
 
 MAGIC = b"MTRB"
-VERSION = 1
+VERSION = 2
 HEADER_SIZE = 16
 
 _KINDS = ("mem", "tile", "acc", "vec32", "imm")
@@ -58,9 +58,9 @@ class Memory:
     rows: int = 0
     cols: int = 0
     row_stride: int = 0
-    col_stride: int = 0
     order: str = "row"
     desc: str = ""
+    legacy_col_stride: int | None = None
 
 
 @dataclass(frozen=True)
@@ -156,7 +156,7 @@ class TraceReader:
         )
         if magic != MAGIC:
             raise ValueError(f"{self.path}: bad MTRB magic {magic!r}")
-        if version != VERSION:
+        if version not in (1, VERSION):
             raise ValueError(f"{self.path}: unsupported MTRB version {version}")
         if header_size != HEADER_SIZE:
             raise ValueError(f"{self.path}: unsupported MTRB header size {header_size}")
@@ -230,7 +230,8 @@ class TraceReader:
         addr = self._prev_addr + cursor.svarint()
         self._prev_addr = addr
         elem = cursor.u8()
-        count = stride = rows = cols = row_stride = col_stride = 0
+        count = stride = rows = cols = row_stride = 0
+        legacy_col_stride = None
         if pattern_code == 1:
             count = cursor.varint()
             stride = cursor.svarint()
@@ -238,7 +239,8 @@ class TraceReader:
             rows = cursor.u8()
             cols = cursor.u8()
             row_stride = cursor.svarint()
-            col_stride = cursor.svarint()
+            if self.header.version == 1:
+                legacy_col_stride = cursor.svarint()
         return Memory(
             pattern=_PATTERNS[pattern_code],
             region=region,
@@ -249,9 +251,9 @@ class TraceReader:
             rows=rows,
             cols=cols,
             row_stride=row_stride,
-            col_stride=col_stride,
             order=order,
             desc=f"{descriptor}{desc_index}" if descriptor else "",
+            legacy_col_stride=legacy_col_stride,
         )
 
     def _read_event(self, payload: bytes) -> Event:

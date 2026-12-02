@@ -2,8 +2,8 @@
 #include "tile_npu/platform/ram.h"
 #include "tile_npu/simulator.h"
 
-#include <cstddef>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -89,29 +89,29 @@ extern "C" void difftest_configcpy(unsigned type, std::uint32_t *words, bool to_
         }
         ++words;
       } else {
-        constexpr bool matrix = std::is_same_v<T, MatrixDescriptor>;
+        auto &stride = [&]() -> std::int32_t & {
+          if constexpr (std::is_same_v<T, VectorDescriptor>) {
+            return r.stride_bytes;
+          } else {
+            return r.row_stride_bytes;
+          }
+        }();
         if (to_ref) {
           r.base_addr = words[0] | (std::uint64_t{words[1] & 0xffff} << 32);
-          r.flags = words[1] >> (matrix ? 20 : 16);
-          if constexpr (matrix) {
-            r.transform = (words[1] >> 16) & 15;
-            r.row_stride_bytes = std::bit_cast<std::int32_t>(words[2]);
-            r.col_stride_bytes = std::bit_cast<std::int32_t>(words[3]);
-          } else {
-            r.stride_bytes = std::bit_cast<std::int32_t>(words[2]);
+          r.flags = static_cast<std::uint8_t>(words[1] >> 16);
+          if constexpr (std::is_same_v<T, TileDescriptor>) {
+            r.transform = (words[1] >> 24) & 15;
           }
+          stride = std::bit_cast<std::int32_t>(words[2]);
         } else {
           words[0] = r.base_addr;
-          words[1] = (r.base_addr >> 32) | (std::uint32_t{r.flags} << (matrix ? 20 : 16));
-          if constexpr (matrix) {
-            words[1] |= std::uint32_t{r.transform} << 16;
-            words[2] = r.row_stride_bytes;
-            words[3] = r.col_stride_bytes;
-          } else {
-            words[2] = r.stride_bytes;
+          words[1] = (r.base_addr >> 32) | (std::uint32_t{r.flags} << 16);
+          if constexpr (std::is_same_v<T, TileDescriptor>) {
+            words[1] |= std::uint32_t{r.transform} << 24;
           }
+          words[2] = std::bit_cast<std::uint32_t>(stride);
         }
-        words += matrix ? 4 : 3;
+        words += 3;
       }
     }
   });

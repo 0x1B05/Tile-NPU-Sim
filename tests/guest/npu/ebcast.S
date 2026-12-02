@@ -11,17 +11,15 @@
 
     .globl _start
 _start:
-    # ac0/ac1: dtype = i32 (2), rows = 2, cols = 2; am0/am1: row = 8, col = 4
+    # ac0/ac1: dtype = i32 (2), rows = 2, cols = 2; am0/am1: row_stride = 8
     CFG_SETI  5, 1, 0, 2, 0
     CFG_SETI  5, 1, 1, 2, 0
     CFG_SETI  5, 1, 2, 2, 0
     CFG_SETI  6, 1, 1, 8, 0
-    CFG_SETI  6, 1, 2, 4, 0
     CFG_SETI  5, 1, 0, 2, 1
     CFG_SETI  5, 1, 1, 2, 1
     CFG_SETI  5, 1, 2, 2, 1
     CFG_SETI  6, 1, 1, 8, 1
-    CFG_SETI  6, 1, 2, 4, 1
     # vc0: dtype = i32 (2), len = 2; vm0: stride = 4
     CFG_SETI  5, 2, 0, 2, 0
     CFG_SETI  5, 2, 1, 2, 0

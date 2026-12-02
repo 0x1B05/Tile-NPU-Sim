@@ -16,18 +16,16 @@ _start:
     CFG_SETI  5, 2, 0, 4, 0
     CFG_SETI  5, 2, 1, 4, 0
     CFG_SETI  6, 2, 1, 4, 0
-    # tc0: dtype = i8 (0), rows = 1, cols = 4; tm0: row_stride = 4, col = 1
+    # tc0: dtype = i8 (0), rows = 1, cols = 4; tm0: row_stride = 4
     CFG_SETI  5, 0, 0, 0, 0
     CFG_SETI  5, 0, 1, 1, 0
     CFG_SETI  5, 0, 2, 4, 0
     CFG_SETI  6, 0, 1, 4, 0
-    CFG_SETI  6, 0, 2, 1, 0
-    # ac0: dtype = i32 (2), rows = 1, cols = 2; am0: row_stride = 8, col = 4
+    # ac0: dtype = i32 (2), rows = 1, cols = 2; am0: row_stride = 8
     CFG_SETI  5, 1, 0, 2, 0
     CFG_SETI  5, 1, 1, 1, 0
     CFG_SETI  5, 1, 2, 2, 0
     CFG_SETI  6, 1, 1, 8, 0
-    CFG_SETI  6, 1, 2, 4, 0
 
     # vexp2.approx: {3, -inf, +0, 1} -> {8, +0, 1, 2}
     lla       x3, src_f1

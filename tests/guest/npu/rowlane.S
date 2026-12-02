@@ -20,11 +20,10 @@ _start:
     CFG_SETI  5, 2, 1, 2, 0
     CFG_SETI  5, 2, 0, 2, 1
     CFG_SETI  5, 2, 1, 2, 1
-    # am0: base = srcbuf32, row_stride = 8, col_stride = 4
+    # am0: base = srcbuf32, row_stride = 8
     lla       x3, srcbuf32
     CFG_REG   1, 1, 0, 0, 3, 0
     CFG_SETI  6, 1, 1, 8, 0
-    CFG_SETI  6, 1, 2, 4, 0
     # vm0/vm1: base = dstbuf32, stride = 4
     lla       x3, dstbuf32
     CFG_REG   2, 1, 0, 0, 3, 0

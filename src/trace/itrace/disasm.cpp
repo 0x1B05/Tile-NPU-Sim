@@ -69,7 +69,6 @@ std::string_view field_name(ConfigField field) {
   case ConfigField::len: return "len";
   case ConfigField::base_addr: return "base_addr";
   case ConfigField::row_stride_bytes: return "row_stride_bytes";
-  case ConfigField::col_stride_bytes: return "col_stride_bytes";
   case ConfigField::transform: return "transform";
   case ConfigField::flags: return "flags";
   case ConfigField::stride_bytes: return "stride_bytes";

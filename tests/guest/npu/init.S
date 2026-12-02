@@ -21,11 +21,10 @@ _start:
     CFG_SETI  5, 1, 0, 2, 0
     CFG_SETI  5, 1, 1, 1, 0
     CFG_SETI  5, 1, 2, 2, 0
-    # tm0: base = dstbuf, row_stride = 3, col_stride = 1
+    # tm0: base = dstbuf, row_stride = 3
     lla       x3, dstbuf
     CFG_REG   0, 1, 0, 0, 3, 0
     CFG_SETI  6, 0, 1, 3, 0
-    CFG_SETI  6, 0, 2, 1, 0
 
     # tfill t0, -3: every effective lane takes the low 8 bits (0xFD).
     TFILL     0, -3
@@ -61,7 +60,6 @@ _start:
     lla       x3, dstbuf2
     CFG_REG   1, 1, 0, 0, 3, 0   # am0 base = dstbuf2
     CFG_SETI  6, 1, 1, 8, 0      # am0 row_stride = 8
-    CFG_SETI  6, 1, 2, 4, 0      # am0 col_stride = 4
     ASTORE    0
     FENCE_MEM
     lwu       x4, 0(x3)

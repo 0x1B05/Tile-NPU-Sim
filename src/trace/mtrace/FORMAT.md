@@ -12,7 +12,7 @@ layer; an external `zstd mtrace.mtrb` is allowed but not required.
 
 ```text
 magic[4]       "MTRB"
-version        u16    currently 1
+version        u16    currently 2
 flags          u16    bit 0: little-endian
 header_size    u32    16
 reserved       u32    0
@@ -104,8 +104,10 @@ block:
   rows         u8
   cols         u8
   row_stride   svarint
-  col_stride   svarint
 ```
+
+In version 2, block columns advance by `elem` bytes. Version 1 encoded a signed
+column stride immediately after `row_stride`.
 
 The first memory address uses `prev_addr = 0`. `addr_delta` is updated only
 when a memory payload is present.

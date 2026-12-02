@@ -69,11 +69,9 @@ void config_acc_2x2(tile_npu::State &state, std::uint8_t index) {
   state.ac[index].cols = 2;
 }
 
-void stride_desc(tile_npu::MatrixDescriptor &desc, std::uint64_t base, std::int32_t row_stride,
-                 std::int32_t col_stride) {
+template <typename Desc> void stride_desc(Desc &desc, std::uint64_t base, std::int32_t row_stride) {
   desc.base_addr = base;
   desc.row_stride_bytes = row_stride;
-  desc.col_stride_bytes = col_stride;
 }
 
 constexpr std::uint32_t block(NpuDomain domain, std::uint32_t funct3, std::uint32_t dest,
@@ -87,7 +85,7 @@ TEST_CASE(mblk_tload_block_walks_strides) {
   MblkRun run(block(NpuDomain::tile, 0, 0)); // tload t0
   auto &state = run.sim.state();
   config_tile_2x2(state, 0);
-  stride_desc(state.tm[0], DATA, 2, 1);
+  stride_desc(state.tm[0], DATA, 2);
   poke(run.memory, DATA, {1, 2, 3, 4});
   state.t[0][tile_index(0, 2)] = 0x5a; // sentinel outside the valid 2x2
 
@@ -108,7 +106,7 @@ TEST_CASE(mblk_tload_block_non_square) {
   state.tc[0].dtype = DType::i8;
   state.tc[0].rows = 2;
   state.tc[0].cols = 3;
-  stride_desc(state.tm[0], DATA, 4, 1);
+  stride_desc(state.tm[0], DATA, 4);
   poke(run.memory, DATA, {1, 2, 3, 0, 4, 5, 6, 0, 7, 8});
   state.t[0][tile_index(0, 3)] = 0x5a; // sentinel outside the valid 2x3
 
@@ -128,7 +126,7 @@ TEST_CASE(mblk_tload_block_non_square) {
   transposed_state.tc[0].dtype = DType::i8;
   transposed_state.tc[0].rows = 2;
   transposed_state.tc[0].cols = 3;
-  stride_desc(transposed_state.tm[0], DATA, 4, 1);
+  stride_desc(transposed_state.tm[0], DATA, 4);
   transposed_state.tm[0].transform = 1;
   poke(transposed.memory, DATA, {1, 2, 3, 0, 4, 5, 6, 0, 7, 8});
 
@@ -145,7 +143,7 @@ TEST_CASE(mblk_tload_transpose) {
   MblkRun run(block(NpuDomain::tile, 0, 0)); // tload t0
   auto &state = run.sim.state();
   config_tile_2x2(state, 0);
-  stride_desc(state.tm[0], DATA, 2, 1);
+  stride_desc(state.tm[0], DATA, 2);
   state.tm[0].transform = 1; // transpose: t0[i,j] = memory[addr(j,i)]
   poke(run.memory, DATA, {1, 2, 3, 4});
 
@@ -160,7 +158,7 @@ TEST_CASE(mblk_tstore_block) {
   MblkRun run(block(NpuDomain::tile, 1, 1)); // tstore t1
   auto &state = run.sim.state();
   config_tile_2x2(state, 1);
-  stride_desc(state.tm[1], DATA, 2, 1);
+  stride_desc(state.tm[1], DATA, 2);
   state.t[1][tile_index(0, 0)] = 9;
   state.t[1][tile_index(0, 1)] = 8;
   state.t[1][tile_index(1, 0)] = 7;
@@ -189,7 +187,7 @@ TEST_CASE(mblk_acc_block_load_store) {
   MblkRun load(block(NpuDomain::acc, 0, 0)); // aload a0
   auto &state = load.sim.state();
   config_acc_2x2(state, 0);
-  stride_desc(state.am[0], DATA, 8, 4);
+  stride_desc(state.am[0], DATA, 8);
   poke(load.memory, DATA, raw);
 
   check_eq(load.sim.step().status, StepStatus::retired, "aload retires");
@@ -201,7 +199,7 @@ TEST_CASE(mblk_acc_block_load_store) {
   MblkRun store(block(NpuDomain::acc, 1, 1)); // astore a1
   auto &store_state = store.sim.state();
   config_acc_2x2(store_state, 1);
-  stride_desc(store_state.am[1], DATA, 8, 4);
+  stride_desc(store_state.am[1], DATA, 8);
   store_state.a[1][tile_index(0, 0)] = 0x11223344u;
   store_state.a[1][tile_index(0, 1)] = 0x55667788u;
   store_state.a[1][tile_index(1, 0)] = 0xaabbccddu;
@@ -216,7 +214,7 @@ TEST_CASE(mblk_tstore_transpose) {
   MblkRun run(block(NpuDomain::tile, 1, 1)); // tstore t1
   auto &state = run.sim.state();
   config_tile_2x2(state, 1);
-  stride_desc(state.tm[1], DATA, 2, 1);
+  stride_desc(state.tm[1], DATA, 2);
   state.tm[1].transform = 1; // transpose: memory[addr(j,i)] = t1[i,j]
   state.t[1][tile_index(0, 0)] = 9;
   state.t[1][tile_index(0, 1)] = 8;
@@ -229,25 +227,6 @@ TEST_CASE(mblk_tstore_transpose) {
   check(bytes == expected, "memory holds the transposed 2x2 block");
   check_eq(state.t[1][tile_index(0, 0)], std::uint8_t{9},
            "store does not modify the source register");
-}
-
-TEST_CASE(mblk_transform_restrictions) {
-  {
-    MblkRun run(block(NpuDomain::acc, 0, 1)); // astore a0 with transform
-    auto &state = run.sim.state();
-    config_acc_2x2(state, 0);
-    stride_desc(state.am[0], DATA, 8, 4);
-    state.am[0].transform = 1; // transpose is defined for full Tile transfers only
-    check_eq(run.sim.step().status, StepStatus::invalid_configuration, "astore rejects transform");
-  }
-  {
-    MblkRun run(block(NpuDomain::acc, 0, 0)); // aload a0 with transform
-    auto &state = run.sim.state();
-    config_acc_2x2(state, 0);
-    stride_desc(state.am[0], DATA, 8, 4);
-    state.am[0].transform = 1;
-    check_eq(run.sim.step().status, StepStatus::invalid_configuration, "aload rejects transform");
-  }
 }
 
 TEST_CASE(mblk_vector_load_store) {
@@ -283,7 +262,7 @@ TEST_CASE(mblk_gather_tile) {
   MblkRun run(block(NpuDomain::tile, 2, 0, 2)); // tload.gather t0, v2
   auto &state = run.sim.state();
   config_tile_2x2(state, 0);
-  stride_desc(state.tm[0], DATA, 2, 1);
+  stride_desc(state.tm[0], DATA, 2);
   state.vc[2].dtype = DType::u32;
   state.v[2][0] = 2; // u32 indices
   state.v[2][1] = 0;
@@ -301,7 +280,7 @@ TEST_CASE(mblk_gather_tile) {
   MblkRun short_run(block(NpuDomain::tile, 2, 0, 2));
   auto &short_state = short_run.sim.state();
   config_tile_2x2(short_state, 0);
-  stride_desc(short_state.tm[0], DATA, 2, 1);
+  stride_desc(short_state.tm[0], DATA, 2);
   short_state.vc[2].dtype = DType::u32;
   short_state.v[2][0] = 1;
   short_state.vc[2].len = 1; // row 1 lies beyond the index vector
@@ -323,7 +302,7 @@ TEST_CASE(mblk_gather_negative_stride) {
   MblkRun run(block(NpuDomain::tile, 2, 0, 2)); // tload.gather t0, v2
   auto &state = run.sim.state();
   config_tile_2x2(state, 0);
-  stride_desc(state.tm[0], DATA + 3, -2, -1);
+  stride_desc(state.tm[0], DATA + 2, -2);
   state.vc[2].dtype = DType::u32;
   state.vc[2].len = 2;
   state.v[2][0] = 1;
@@ -331,10 +310,10 @@ TEST_CASE(mblk_gather_negative_stride) {
   poke(run.memory, DATA, {10, 20, 30, 40});
 
   check_eq(run.sim.step().status, StepStatus::retired, "negative-stride gather retires");
-  check_eq(state.t[0][tile_index(0, 0)], std::uint8_t{20}, "t0(0,0)");
-  check_eq(state.t[0][tile_index(0, 1)], std::uint8_t{10}, "t0(0,1)");
-  check_eq(state.t[0][tile_index(1, 0)], std::uint8_t{40}, "t0(1,0)");
-  check_eq(state.t[0][tile_index(1, 1)], std::uint8_t{30}, "t0(1,1)");
+  check_eq(state.t[0][tile_index(0, 0)], std::uint8_t{10}, "t0(0,0)");
+  check_eq(state.t[0][tile_index(0, 1)], std::uint8_t{20}, "t0(0,1)");
+  check_eq(state.t[0][tile_index(1, 0)], std::uint8_t{30}, "t0(1,0)");
+  check_eq(state.t[0][tile_index(1, 1)], std::uint8_t{40}, "t0(1,1)");
 }
 
 TEST_CASE(mblk_gather_u32_high_bit) {
@@ -379,7 +358,7 @@ TEST_CASE(mblk_post_increment) {
   MblkRun run(block(NpuDomain::tile, 0, 0)); // tload t0
   auto &state = run.sim.state();
   config_tile_2x2(state, 0);
-  stride_desc(state.tm[0], DATA, 4, 1);
+  stride_desc(state.tm[0], DATA, 4);
   state.tm[0].flags = 1; // inc_mode = 01 (along rows)
   poke(run.memory, DATA, {1, 2, 3, 4, 5, 6, 7, 8});
 
@@ -398,13 +377,44 @@ TEST_CASE(mblk_post_increment) {
   check_eq(hex(vec_state.vm[1].base_addr), hex(DATA + 2 * 4), "base_addr += len * stride_bytes");
 }
 
+TEST_CASE(mblk_matrix_increment_follows_memory_axes) {
+  struct Case {
+    NpuDomain domain;
+    std::uint8_t flags;
+    bool transpose;
+    std::uint64_t delta;
+  };
+
+  constexpr std::array cases{
+      Case{NpuDomain::tile, 2, false, 3},
+      Case{NpuDomain::acc, 2, false, 12},
+      Case{NpuDomain::tile, 1, true, 48},
+      Case{NpuDomain::tile, 2, true, 2},
+  };
+  for (const auto &test : cases) {
+    MblkRun run(block(test.domain, 0, 0));
+    auto &state = run.sim.state();
+    state.tc[0] = {.rows = 2, .cols = 3};
+    state.ac[0] = {.rows = 2, .cols = 3};
+    state.tm[0] = {.base_addr = DATA,
+                   .row_stride_bytes = 16,
+                   .transform = test.transpose,
+                   .flags = test.flags};
+    state.am[0] = {.base_addr = DATA, .row_stride_bytes = 16, .flags = test.flags};
+
+    check_eq(run.sim.step().status, StepStatus::retired, "matrix block load retires");
+    const auto next = test.domain == NpuDomain::acc ? state.am[0].base_addr : state.tm[0].base_addr;
+    check_eq(hex(next), hex(DATA + test.delta), "increment follows memory axes");
+  }
+}
+
 TEST_CASE(mblk_rejects_invalid_configs) {
   {
     MblkRun run(block(NpuDomain::tile, 0, 0));
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
     state.tc[0].dtype = DType::i32; // not a tile dtype
-    stride_desc(state.tm[0], DATA, 2, 1);
+    stride_desc(state.tm[0], DATA, 2);
     check_eq(run.sim.step().status, StepStatus::invalid_configuration, "bad domain dtype rejects");
   }
   {
@@ -412,7 +422,7 @@ TEST_CASE(mblk_rejects_invalid_configs) {
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
     state.tc[0].rows = 33; // beyond the physical extent
-    stride_desc(state.tm[0], DATA, 2, 1);
+    stride_desc(state.tm[0], DATA, 2);
     check_eq(run.sim.step().status, StepStatus::invalid_configuration,
              "shape beyond the physical extent rejects");
   }
@@ -421,7 +431,7 @@ TEST_CASE(mblk_rejects_invalid_configs) {
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
     state.tc[0].rows = 0; // empty effective shape
-    stride_desc(state.tm[0], DATA, 2, 1);
+    stride_desc(state.tm[0], DATA, 2);
     check_eq(run.sim.step().status, StepStatus::invalid_configuration,
              "empty effective shape rejects");
   }
@@ -429,7 +439,7 @@ TEST_CASE(mblk_rejects_invalid_configs) {
     MblkRun run(block(NpuDomain::tile, 0, 0));
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
-    stride_desc(state.tm[0], DATA, 2, 1);
+    stride_desc(state.tm[0], DATA, 2);
     state.tm[0].flags = 0x04; // reserved flag bit
     check_eq(run.sim.step().status, StepStatus::invalid_configuration,
              "reserved descriptor flag rejects");
@@ -438,7 +448,7 @@ TEST_CASE(mblk_rejects_invalid_configs) {
     MblkRun run(block(NpuDomain::tile, 0, 0));
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
-    stride_desc(state.tm[0], DATA, 2, 1);
+    stride_desc(state.tm[0], DATA, 2);
     state.tm[0].flags = 0x03; // reserved inc_mode
     check_eq(run.sim.step().status, StepStatus::invalid_configuration, "reserved inc_mode rejects");
   }
@@ -446,7 +456,7 @@ TEST_CASE(mblk_rejects_invalid_configs) {
     MblkRun run(block(NpuDomain::tile, 0, 0));
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
-    stride_desc(state.tm[0], DATA, 2, 1);
+    stride_desc(state.tm[0], DATA, 2);
     state.tm[0].transform = 2; // reserved transform
     check_eq(run.sim.step().status, StepStatus::invalid_configuration,
              "reserved transform rejects");
@@ -455,7 +465,18 @@ TEST_CASE(mblk_rejects_invalid_configs) {
     MblkRun run(block(NpuDomain::tile, 2, 0, 2)); // tload.gather t0, v2
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
-    stride_desc(state.tm[0], DATA, 2, 1);
+    stride_desc(state.tm[0], DATA, 2);
+    state.tm[0].transform = 1;
+    state.vc[2].dtype = DType::u32;
+    state.vc[2].len = 2;
+    check_eq(run.sim.step().status, StepStatus::invalid_configuration,
+             "tload.gather rejects transpose transform");
+  }
+  {
+    MblkRun run(block(NpuDomain::tile, 2, 0, 2)); // tload.gather t0, v2
+    auto &state = run.sim.state();
+    config_tile_2x2(state, 0);
+    stride_desc(state.tm[0], DATA, 2);
     state.vc[2].dtype = DType::u32;
     state.vc[2].len = 33; // beyond the lane count
     check_eq(run.sim.step().status, StepStatus::invalid_configuration,
@@ -465,7 +486,7 @@ TEST_CASE(mblk_rejects_invalid_configs) {
     MblkRun run(block(NpuDomain::tile, 2, 0, 2)); // tload.gather t0, v2
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
-    stride_desc(state.tm[0], DATA, 2, 1);
+    stride_desc(state.tm[0], DATA, 2);
     state.vc[2].dtype = DType::u32;
     state.vc[2].len = 0; // empty index vector
     check_eq(run.sim.step().status, StepStatus::invalid_configuration,
@@ -475,7 +496,7 @@ TEST_CASE(mblk_rejects_invalid_configs) {
     MblkRun run(block(NpuDomain::tile, 2, 0, 2)); // tload.gather t0, v2
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
-    stride_desc(state.tm[0], DATA, 2, 1);
+    stride_desc(state.tm[0], DATA, 2);
     state.vc[2].dtype = DType::i32;
     state.vc[2].len = 1;
     check_eq(run.sim.step().status, StepStatus::invalid_configuration, "i32 index vector rejects");
@@ -496,7 +517,7 @@ TEST_CASE(mblk_rejects_invalid_configs) {
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
     // addr(0, 1) = base + 1 wraps past the u64 range.
-    stride_desc(state.tm[0], 0xffffffffffffffffull, 2, 1);
+    stride_desc(state.tm[0], 0xffffffffffffffffull, 2);
     check_eq(run.sim.step().status, StepStatus::invalid_configuration,
              "address computation overflow rejects");
   }
@@ -510,7 +531,7 @@ TEST_CASE(mblk_faults_leave_state_unchanged) {
     state.tc[0].dtype = DType::i8;
     state.tc[0].rows = 1;
     state.tc[0].cols = 2;
-    stride_desc(state.tm[0], MEM_END - 1, 0, 1);
+    stride_desc(state.tm[0], MEM_END - 1, 0);
     state.t[0][tile_index(0, 0)] = 0x5a;
     state.t[0][tile_index(0, 1)] = 0xa5;
 
@@ -529,7 +550,7 @@ TEST_CASE(mblk_faults_leave_state_unchanged) {
     state.tc[0].dtype = DType::i8;
     state.tc[0].rows = 1;
     state.tc[0].cols = 2;
-    stride_desc(state.tm[0], MEM_END - 1, 0, 1);
+    stride_desc(state.tm[0], MEM_END - 1, 0);
     state.t[0][tile_index(0, 0)] = 0x11;
     state.t[0][tile_index(0, 1)] = 0x22;
     poke(run.memory, MEM_END - 1, {0xee});
@@ -592,7 +613,7 @@ TEST_CASE(mblk_gather_faults_leave_state_unchanged) {
     MblkRun run(block(NpuDomain::tile, 2, 0, 2)); // tload.gather t0, v2
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
-    stride_desc(state.tm[0], MEM_END - 1, 2, 1);
+    stride_desc(state.tm[0], MEM_END - 1, 2);
     state.vc[2].dtype = DType::u32;
     state.v[2][0] = 0;
     state.vc[2].len = 1;
@@ -637,21 +658,19 @@ TEST_CASE(mblk_gather_address_overflow_leaves_state_unchanged) {
     const char *name;
     std::uint64_t base;
     std::int32_t row_stride;
-    std::int32_t col_stride;
     std::uint32_t second_index;
   };
 
   constexpr std::array scenarios{
-      Scenario{"row overflow", 0xfffffffffffffffeull, 2, 1, 1},
-      Scenario{"row underflow", 0, -2, 1, 1},
-      Scenario{"column overflow", 0xffffffffffffffffull, 2, 1, 0},
-      Scenario{"column underflow", 0, 2, -1, 0},
+      Scenario{"row overflow", 0xfffffffffffffffeull, 2, 1},
+      Scenario{"row underflow", 0, -2, 1},
+      Scenario{"column overflow", 0xffffffffffffffffull, 2, 0},
   };
   for (const auto &test : scenarios) {
     MblkRun run(block(NpuDomain::tile, 2, 0, 2)); // tload.gather t0, v2
     auto &state = run.sim.state();
     config_tile_2x2(state, 0);
-    stride_desc(state.tm[0], test.base, test.row_stride, test.col_stride);
+    stride_desc(state.tm[0], test.base, test.row_stride);
     state.vc[2].dtype = DType::u32;
     state.vc[2].len = 2;
     state.v[2][0] = 0;

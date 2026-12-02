@@ -22,14 +22,11 @@ _start:
     CFG_SETI  5, 1, 0, 4, 1
     CFG_SETI  5, 1, 1, 2, 1
     CFG_SETI  5, 1, 2, 2, 1
-    # tm0: row_stride = 2, col_stride = 1 (bytes)
+    # tm0: row_stride = 2 (bytes)
     CFG_SETI  6, 0, 1, 2, 0
-    CFG_SETI  6, 0, 2, 1, 0
-    # am0/am1: row_stride = 8, col_stride = 4 (bytes)
+    # am0/am1: row_stride = 8 (bytes)
     CFG_SETI  6, 1, 1, 8, 0
-    CFG_SETI  6, 1, 2, 4, 0
     CFG_SETI  6, 1, 1, 8, 1
-    CFG_SETI  6, 1, 2, 4, 1
     # vc0/vc3: dtype = f32, len = 2; vm0/vm3: stride = 4
     CFG_SETI  5, 2, 0, 4, 0
     CFG_SETI  5, 2, 1, 2, 0

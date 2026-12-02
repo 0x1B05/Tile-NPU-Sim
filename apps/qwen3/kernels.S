@@ -51,7 +51,7 @@ qwen3_quant_act:
     # activation absmax over the padded activation blocks (v0 max, v1 = current 32-lane chunk)
     SETX    SEL_VM, CF_BASE, 1, X_A0
     SETIV   SEL_VM, CF_STRIDE, 4, 1
-    SETIV   SEL_VM, CF_VFLAGS, 1, 1
+    SETIV   SEL_VM, CF_FLAGS, 1, 1
     VFILL   0, 0
     addi    t6, a1, 1023
     srli    t6, t6, 10          # x31 (t6) = n_blocks = ceil(k/1024)
@@ -72,7 +72,7 @@ qwen3_quant_act:
     addi    sp, sp, -16
     SETX    SEL_VM, CF_BASE, 30, X_SP
     SETIV   SEL_VM, CF_STRIDE, 4, 30
-    SETIV   SEL_VM, CF_VFLAGS, 0, 30
+    SETIV   SEL_VM, CF_FLAGS, 0, 30
     VSTORE  30
     FENCE_MEM                   # the len-1 store must be visible to the lw
     lw      t2, 0(sp)           # x_scale bits reach scalars only via memory
@@ -83,7 +83,6 @@ qwen3_quant_act:
     SETW    SEL_AC, 0, X_T3
     SETX    SEL_AM, CF_BASE, 0, X_A0
     SETIM   SEL_AM, CF_RSTRIDE, 128, 0
-    SETIM   SEL_AM, CF_CSTRIDE, 4, 0
     SETIM   SEL_AM, CF_FLAGS, 1, 0        # inc along rows: += 32 * 128
     LI_CWM  t3, DT_I8, 32, 32
     SETW    SEL_TC, 2, X_T3, 2
@@ -112,7 +111,6 @@ qwen3_quant_act:
     beqz    t1, .Lqa_nodump
     SETX    SEL_TM, CF_BASE, 2, X_T1
     SETIM   SEL_TM, CF_RSTRIDE, 32, 2
-    SETIM   SEL_TM, CF_CSTRIDE, 1, 2
     SETIM   SEL_TM, CF_FLAGS, 0, 2
     TSTORE  2
 .Lqa_nodump:
@@ -226,18 +224,17 @@ qwen3_matvec_q:
     LI_CWM  t0, DT_I8, 32, 32
     SETW    SEL_TC, 1, X_T0
     SETIM   SEL_TM, CF_RSTRIDE, 32, 1
-    SETIM   SEL_TM, CF_CSTRIDE, 1, 1
     SETIM   SEL_TM, CF_FLAGS, 0, 1
     la      t0, qwen3_accbuf
     SETX    SEL_VM, CF_BASE, 4, X_T0
     SETIV   SEL_VM, CF_STRIDE, 4, 4
-    SETIV   SEL_VM, CF_VFLAGS, 0, 4
+    SETIV   SEL_VM, CF_FLAGS, 0, 4
     SETX    SEL_VM, CF_BASE, 6, X_A1
     SETIV   SEL_VM, CF_STRIDE, 4, 6
-    SETIV   SEL_VM, CF_VFLAGS, 1, 6
+    SETIV   SEL_VM, CF_FLAGS, 1, 6
     SETX    SEL_VM, CF_BASE, 8, X_A3
     SETIV   SEL_VM, CF_STRIDE, 4, 8
-    SETIV   SEL_VM, CF_VFLAGS, 1, 8
+    SETIV   SEL_VM, CF_FLAGS, 1, 8
 
     # per activation block: accumulate its valid kblocks (up to 32) directly
     # from the resident Tile, one static tA per activation block.
@@ -291,7 +288,6 @@ qwen3_quant_rows:
     SETX    SEL_AM, CF_BASE, 0, X_A0
     slli    t0, a1, 2
     SETX    SEL_AM, CF_RSTRIDE, 0, X_T0
-    SETIM   SEL_AM, CF_CSTRIDE, 4, 0
     SETIM   SEL_AM, CF_FLAGS, 2, 0        # inc along cols: += 32 * 4
 
     # pass 1: v0 = per-row absmax over all kblocks (v1 = kblock absmax)
@@ -311,7 +307,7 @@ qwen3_quant_rows:
     VMULX   0, 0, X_T0
     SETX    SEL_VM, CF_BASE, 0, X_A3
     SETIV   SEL_VM, CF_STRIDE, 4, 0
-    SETIV   SEL_VM, CF_VFLAGS, 0, 0
+    SETIV   SEL_VM, CF_FLAGS, 0, 0
     VSTORE  0                   # xs scales out; v0 stays for pass 2
 
     # pass 2: quantize kblocks to xq (Tile t0, tm0 inc along cols: += 32 * 1)
@@ -321,7 +317,6 @@ qwen3_quant_rows:
     SETX    SEL_AM, CF_BASE, 0, X_A0   # rewind x
     SETX    SEL_TM, CF_BASE, 0, X_A2
     SETX    SEL_TM, CF_RSTRIDE, 0, X_A1
-    SETIM   SEL_TM, CF_CSTRIDE, 1, 0
     SETIM   SEL_TM, CF_FLAGS, 2, 0
     srli    t6, a1, 5
 .Lqr_quant:
@@ -366,10 +361,8 @@ qwen3_matmul_q:
     SETW    SEL_TC, 0, X_T0, 1
     SETX    SEL_TC, CF_ROWS, 0, X_A7
     SETX    SEL_TM, CF_RSTRIDE, 0, X_A6
-    SETIM   SEL_TM, CF_CSTRIDE, 1, 0
     SETIM   SEL_TM, CF_FLAGS, 2, 0      # inc along cols: += 32 * 1
     SETIM   SEL_TM, CF_RSTRIDE, 32, 1
-    SETIM   SEL_TM, CF_CSTRIDE, 1, 1
     SETIM   SEL_TM, CF_FLAGS, 0, 1
     LI_CWM  t0, DT_I32, 32, 32
     SETW    SEL_AC, 0, X_T0, 7
@@ -377,7 +370,6 @@ qwen3_matmul_q:
     SETX    SEL_AM, CF_BASE, 0, X_A4
     slli    t0, a5, 2
     SETX    SEL_AM, CF_RSTRIDE, 0, X_T0
-    SETIM   SEL_AM, CF_CSTRIDE, 4, 0
     SETIM   SEL_AM, CF_FLAGS, 0, 0      # every block sets its own base
     LI_CWM  t0, DT_F32, 32, 32
     SETW    SEL_AC, 8, X_T0
@@ -388,10 +380,10 @@ qwen3_matmul_q:
     SETX    SEL_VC, CF_LEN, 30, X_A7
     SETX    SEL_VM, CF_BASE, 29, X_A1
     SETIV   SEL_VM, CF_STRIDE, 4, 29
-    SETIV   SEL_VM, CF_VFLAGS, 1, 29    # ws stream, one block per load
+    SETIV   SEL_VM, CF_FLAGS, 1, 29    # ws stream, one block per load
     SETX    SEL_VM, CF_BASE, 30, X_A3
     SETIV   SEL_VM, CF_STRIDE, 4, 30
-    SETIV   SEL_VM, CF_VFLAGS, 0, 30
+    SETIV   SEL_VM, CF_FLAGS, 0, 30
     VLOAD   30                          # xs stays resident in v30
 
     srli    s3, a5, 5           # n/32 blocks
@@ -550,7 +542,7 @@ qwen3_rmsnorm:
     SETW    SEL_VC, 0, X_T6, 4
     SETX    SEL_VM, CF_BASE, 1, X_A0
     SETIV   SEL_VM, CF_STRIDE, 4, 1
-    SETIV   SEL_VM, CF_VFLAGS, 1, 1
+    SETIV   SEL_VM, CF_FLAGS, 1, 1
     VFILL   0, 0
     srli    t6, a3, 5
 .Lrn_sum:
@@ -565,10 +557,10 @@ qwen3_rmsnorm:
     SETX    SEL_VM, CF_BASE, 1, X_A0   # rewind x
     SETX    SEL_VM, CF_BASE, 3, X_A1
     SETIV   SEL_VM, CF_STRIDE, 4, 3
-    SETIV   SEL_VM, CF_VFLAGS, 1, 3
+    SETIV   SEL_VM, CF_FLAGS, 1, 3
     SETX    SEL_VM, CF_BASE, 4, X_A2
     SETIV   SEL_VM, CF_STRIDE, 4, 4
-    SETIV   SEL_VM, CF_VFLAGS, 1, 4
+    SETIV   SEL_VM, CF_FLAGS, 1, 4
     srli    t6, a3, 5
 .Lrn_out:
     VLOAD   1
@@ -601,14 +593,14 @@ qwen3_rmsnorm_rope:
     .irp R,0,1,2,3
       SETX    SEL_VM, CF_BASE, \R, X_T0
       SETIV   SEL_VM, CF_STRIDE, 4, \R
-      SETIV   SEL_VM, CF_VFLAGS, 1, \R
+      SETIV   SEL_VM, CF_FLAGS, 1, \R
       addi    t0, t0, 128
     .endr
     mv      t0, a1
     .irp R,4,5,6,7
       SETX    SEL_VM, CF_BASE, \R, X_T0
       SETIV   SEL_VM, CF_STRIDE, 4, \R
-      SETIV   SEL_VM, CF_VFLAGS, 1, \R
+      SETIV   SEL_VM, CF_FLAGS, 1, \R
       addi    t0, t0, 128
     .endr
     SETX    SEL_VM, CF_BASE, 8, X_A2
@@ -619,7 +611,7 @@ qwen3_rmsnorm_rope:
     SETX    SEL_VM, CF_BASE, 11, X_T0
     .irp R,8,9,10,11
       SETIV   SEL_VM, CF_STRIDE, 4, \R
-      SETIV   SEL_VM, CF_VFLAGS, 1, \R
+      SETIV   SEL_VM, CF_FLAGS, 1, \R
     .endr
 
     # store descriptors: vm12..vm15 = x, x+32, x+64, x+96 elements
@@ -627,7 +619,7 @@ qwen3_rmsnorm_rope:
     .irp R,12,13,14,15
       SETX    SEL_VM, CF_BASE, \R, X_T0
       SETIV   SEL_VM, CF_STRIDE, 4, \R
-      SETIV   SEL_VM, CF_VFLAGS, 0, \R
+      SETIV   SEL_VM, CF_FLAGS, 0, \R
       addi    t0, t0, 128
     .endr
 
@@ -722,7 +714,7 @@ qwen3_rope:
     # x1 vm4/vm5, x2 vm6/vm7; x2 starts half elements into x (hd*2 bytes).
     # Broadcast stride/inc first: cfg.copy copies every field, base included.
     SETIV   SEL_VM, CF_STRIDE, 4, 0
-    SETIV   SEL_VM, CF_VFLAGS, 1, 0
+    SETIV   SEL_VM, CF_FLAGS, 1, 0
     COPY SEL_VM, 1, 0, 6          # vm1..vm7 = vm0 stride/inc
     SETX    SEL_VM, CF_BASE, 0, X_A1
     addi    t0, a1, 128
@@ -743,7 +735,7 @@ qwen3_rope:
     .irp R,0,1,2,3
     SETX    SEL_VM, CF_BASE, (12 + \R), X_T0
     SETIV   SEL_VM, CF_STRIDE, 4, (12 + \R)
-    SETIV   SEL_VM, CF_VFLAGS, 0, (12 + \R)
+    SETIV   SEL_VM, CF_FLAGS, 0, (12 + \R)
     addi    t0, t0, 128
     .endr
     srli    t5, a3, 6                     # 32-lane chunks per half
@@ -809,17 +801,17 @@ qwen3_scores:
     .irp R,0,1,2,3
     SETX    SEL_VM, CF_BASE, (8 + \R), X_T0
     SETIV   SEL_VM, CF_STRIDE, 4, (8 + \R)
-    SETIV   SEL_VM, CF_VFLAGS, 0, (8 + \R)
+    SETIV   SEL_VM, CF_FLAGS, 0, (8 + \R)
     addi    t0, t0, 128
     .endr
     # K chunk stream vm12: base per key, auto-inc within the key
     SETIV   SEL_VM, CF_STRIDE, 4, 12
-    SETIV   SEL_VM, CF_VFLAGS, 1, 12
+    SETIV   SEL_VM, CF_FLAGS, 1, 12
     # one-lane score store: vc17/vm17 are fixed except the base per key
     LI_CWV  t5, DT_F32, 1
     SETW    SEL_VC, 17, X_T5
     SETIV   SEL_VM, CF_STRIDE, 4, 17
-    SETIV   SEL_VM, CF_VFLAGS, 0, 17
+    SETIV   SEL_VM, CF_FLAGS, 0, 17
     VLOAD   8
     li      t5, 1
     beq     t6, t5, .Lsc_qdone
@@ -903,7 +895,7 @@ qwen3_scores4:
     .irp C,0,1,2,3
       SETX    SEL_VM, CF_BASE, (\vmbase + \C), X_T0
       SETIV   SEL_VM, CF_STRIDE, 4, (\vmbase + \C)
-      SETIV   SEL_VM, CF_VFLAGS, 0, (\vmbase + \C)
+      SETIV   SEL_VM, CF_FLAGS, 0, (\vmbase + \C)
       addi    t0, t0, 128
     .endr
 .endm
@@ -942,13 +934,13 @@ qwen3_scores4:
 .Lq4_qdone:
 
     SETIV   SEL_VM, CF_STRIDE, 4, 24
-    SETIV   SEL_VM, CF_VFLAGS, 1, 24   # K chunks auto-increment
+    SETIV   SEL_VM, CF_FLAGS, 1, 24   # K chunks auto-increment
 
     mv      t0, s3
     .irp R,4,5,6,7
       SETX    SEL_VM, CF_BASE, \R, X_T0
       SETIV   SEL_VM, CF_STRIDE, 4, \R
-      SETIV   SEL_VM, CF_VFLAGS, 1, \R # one score per key, auto-increment
+      SETIV   SEL_VM, CF_FLAGS, 1, \R # one score per key, auto-increment
       add     t0, t0, s6
     .endr
 
@@ -1018,7 +1010,7 @@ qwen3_mask_tail_zero:
     SETW    SEL_VC, 0, X_T6
     SETX    SEL_VM, CF_BASE, 0, X_A0
     SETIV   SEL_VM, CF_STRIDE, 4, 0
-    SETIV   SEL_VM, CF_VFLAGS, 0, 0
+    SETIV   SEL_VM, CF_FLAGS, 0, 0
     VLOAD   0
     VMASK_TAIL 0, 0, X_A1, 0
     VSTORE  0
@@ -1037,9 +1029,9 @@ qwen3_softmax_exp:
     LI_CWV  t6, DT_F32, 1
     SETW    SEL_VC, 4, X_T6     # vc4: len-1 store of the rcp result
     SETIV   SEL_VM, CF_STRIDE, 4, 1
-    SETIV   SEL_VM, CF_VFLAGS, 1, 1
+    SETIV   SEL_VM, CF_FLAGS, 1, 1
     SETIV   SEL_VM, CF_STRIDE, 4, 3
-    SETIV   SEL_VM, CF_VFLAGS, 1, 3
+    SETIV   SEL_VM, CF_FLAGS, 1, 3
     li      t0, 0xFF800000                # -inf
     VFILLX  0, X_T0
     SETX    SEL_VM, CF_BASE, 1, X_A0
@@ -1067,7 +1059,7 @@ qwen3_softmax_exp:
     VRCP    4, 4
     SETX    SEL_VM, CF_BASE, 4, X_A3
     SETIV   SEL_VM, CF_STRIDE, 4, 4
-    SETIV   SEL_VM, CF_VFLAGS, 0, 4
+    SETIV   SEL_VM, CF_FLAGS, 0, 4
     VSTORE  4                             # *rcp_out = rcp(sum)
     FENCE_MEM                   # scores and rcp are read by scalar code
     ret
@@ -1086,9 +1078,9 @@ qwen3_softmax_exp_masked:
     LI_CWV  t6, DT_F32, 1
     SETW    SEL_VC, 4, X_T6     # vc4: len-1 store of the rcp result
     SETIV   SEL_VM, CF_STRIDE, 4, 1
-    SETIV   SEL_VM, CF_VFLAGS, 1, 1
+    SETIV   SEL_VM, CF_FLAGS, 1, 1
     SETIV   SEL_VM, CF_STRIDE, 4, 3
-    SETIV   SEL_VM, CF_VFLAGS, 1, 3
+    SETIV   SEL_VM, CF_FLAGS, 1, 3
     li      t0, 0xFF800000                # -inf
     VFILLX  0, X_T0
     SETX    SEL_VM, CF_BASE, 1, X_A0
@@ -1137,7 +1129,7 @@ qwen3_softmax_exp_masked:
     VRCP    4, 4
     SETX    SEL_VM, CF_BASE, 4, X_A4
     SETIV   SEL_VM, CF_STRIDE, 4, 4
-    SETIV   SEL_VM, CF_VFLAGS, 0, 4
+    SETIV   SEL_VM, CF_FLAGS, 0, 4
     VSTORE  4                             # *rcp_out = rcp(sum)
     FENCE_MEM                   # scores and rcp are read by scalar code
     ret
@@ -1153,7 +1145,7 @@ qwen3_pv:
     SETW    SEL_VC, 0, X_T6, 20
     srli    t6, a5, 5                     # chunks
     SETIV   SEL_VM, CF_STRIDE, 4, 12
-    SETIV   SEL_VM, CF_VFLAGS, 1, 12
+    SETIV   SEL_VM, CF_FLAGS, 1, 12
     VFILL   16, 0
     VFILL   17, 0
     VFILL   18, 0
@@ -1189,7 +1181,7 @@ qwen3_pv:
     .irp R,0,1,2,3
     SETX    SEL_VM, CF_BASE, (16 + \R), X_T0
     SETIV   SEL_VM, CF_STRIDE, 4, (16 + \R)
-    SETIV   SEL_VM, CF_VFLAGS, 0, (16 + \R)
+    SETIV   SEL_VM, CF_FLAGS, 0, (16 + \R)
     addi    t0, t0, 128
     .endr
     VMULX   16, 16, X_A6
@@ -1247,14 +1239,14 @@ qwen3_pv4:
     LI_CWV  t6, DT_F32, 32
     SETW    SEL_VC, 8, X_T6, 23        # v8..v31: f32 len 32
     SETIV   SEL_VM, CF_STRIDE, 4, 12
-    SETIV   SEL_VM, CF_VFLAGS, 1, 12   # V chunks auto-increment
+    SETIV   SEL_VM, CF_FLAGS, 1, 12   # V chunks auto-increment
 
 .macro PV4_OUT_ROW base, vmbase
     mv      t0, \base
     .irp C,0,1,2,3
       SETX    SEL_VM, CF_BASE, (\vmbase + \C), X_T0
       SETIV   SEL_VM, CF_STRIDE, 4, (\vmbase + \C)
-      SETIV   SEL_VM, CF_VFLAGS, 0, (\vmbase + \C)
+      SETIV   SEL_VM, CF_FLAGS, 0, (\vmbase + \C)
       addi    t0, t0, 128
     .endr
 .endm
@@ -1421,7 +1413,7 @@ qwen3_silu_mul:
     LI_CWV  t6, DT_F32, 32
     SETW    SEL_VC, 0, X_T6, 2
     SETIV   SEL_VM, CF_STRIDE, 4, 0
-    SETIV   SEL_VM, CF_VFLAGS, 1, 0
+    SETIV   SEL_VM, CF_FLAGS, 1, 0
     COPY SEL_VM, 1, 0, 1          # vm1, vm2 = vm0 stride/inc
     SETX    SEL_VM, CF_BASE, 0, X_A0
     SETX    SEL_VM, CF_BASE, 1, X_A1
@@ -1451,7 +1443,7 @@ qwen3_add:
     LI_CWV  t6, DT_F32, 32
     SETW    SEL_VC, 0, X_T6, 2
     SETIV   SEL_VM, CF_STRIDE, 4, 0
-    SETIV   SEL_VM, CF_VFLAGS, 1, 0
+    SETIV   SEL_VM, CF_FLAGS, 1, 0
     COPY SEL_VM, 1, 0, 1          # vm1, vm2 = vm0 stride/inc
     SETX    SEL_VM, CF_BASE, 0, X_A0
     SETX    SEL_VM, CF_BASE, 1, X_A1
@@ -1500,12 +1492,10 @@ qwen3_embed:
     SETW    SEL_VC, 0, X_T0      # vc0 = f32 len dblocks
     VFILLX  0, X_T2                 # duplicate the token scale in v0
     SETIM   SEL_TM, CF_RSTRIDE, 1024, 0
-    SETIM   SEL_TM, CF_CSTRIDE, 1, 0
     SETIM   SEL_TM, CF_FLAGS, 0, 0
     SETX    SEL_TM, CF_BASE, 0, X_T5
     SETX    SEL_AM, CF_BASE, 0, X_A3
     SETIM   SEL_AM, CF_RSTRIDE, 128, 0
-    SETIM   SEL_AM, CF_CSTRIDE, 4, 0
     SETIM   SEL_AM, CF_FLAGS, 0, 0
     TLOAD   0                       # t0 = dblocks x 32, one token
     TDEQUANT 0, 0, 0                # a0 = f32(t0) * token scale
@@ -1539,20 +1529,19 @@ qwen3_argmax:
     LI_CWM  t6, DT_F32, 32, 32
     SETW    SEL_AC, 0, X_T6
     SETIM   SEL_AM, CF_RSTRIDE, 128, 0
-    SETIM   SEL_AM, CF_CSTRIDE, 4, 0
     SETIM   SEL_AM, CF_FLAGS, 0, 0
 
     SETX    SEL_VM, CF_BASE, 12, X_SP
     SETIV   SEL_VM, CF_STRIDE, 4, 12
-    SETIV   SEL_VM, CF_VFLAGS, 0, 12
+    SETIV   SEL_VM, CF_FLAGS, 0, 12
     addi    t5, sp, 4
     SETX    SEL_VM, CF_BASE, 13, X_T5
     SETIV   SEL_VM, CF_STRIDE, 4, 13
-    SETIV   SEL_VM, CF_VFLAGS, 0, 13
+    SETIV   SEL_VM, CF_FLAGS, 0, 13
     addi    t5, sp, 16
     SETX    SEL_VM, CF_BASE, 11, X_T5
     SETIV   SEL_VM, CF_STRIDE, 4, 11
-    SETIV   SEL_VM, CF_VFLAGS, 0, 11
+    SETIV   SEL_VM, CF_FLAGS, 0, 11
 
     li      t6, 0x7fc00000
     VFILLX  0, X_T6               # all-NaN best

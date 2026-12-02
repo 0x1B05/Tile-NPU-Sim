@@ -42,7 +42,6 @@ struct TraceMemory {
   std::uint8_t rows = 0;
   std::uint8_t cols = 0;
   std::int32_t row_stride = 0;
-  std::int32_t col_stride = 0;
   bool col_order = false;
   TraceDescriptorKind desc_kind = TraceDescriptorKind::none;
   std::uint8_t desc_index = 0;

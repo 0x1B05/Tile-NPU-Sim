@@ -40,12 +40,6 @@ void store_element(AddressSpace &memory, std::uint64_t address, Element value) {
   }
 }
 
-bool transform_legal(const MblkInstr &instr, const MatrixDescriptor &desc) {
-  const bool full_tile_block = instr.reg.domain == NpuDomain::tile &&
-                               (instr.op == MblkOp::load || instr.op == MblkOp::store);
-  return desc.transform == 0 || full_tile_block;
-}
-
 // Visits every element once to probe the address space, then visits it again
 // to transfer. Address overflow is a configuration error and wins over a fault
 // on an earlier element; otherwise the first fault address is reported.
@@ -111,27 +105,16 @@ ExecuteResult gather_access(AddressSpace &memory, std::size_t rows, std::size_t 
 // Visits the contiguous source runs of a block. The transpose form's runs are
 // source rows, which become columns of the destination register. Returns false
 // when either end of a run overflows.
-template <typename Fn>
-bool for_each_block_run(const MatrixDescView &desc, std::size_t rows, std::size_t cols,
+template <typename Desc, typename Fn>
+bool for_each_block_run(const DescriptorView<Desc> &desc, std::size_t rows, std::size_t cols,
                         bool transpose, Fn &&fn) {
-  if (transpose) {
-    for (std::size_t src_row = 0; src_row < cols; ++src_row) {
-      const auto start = desc.matrix_element_addr(src_row, 0);
-      const auto end = desc.matrix_element_addr(src_row, rows - 1);
-      if (!start || !end) {
-        return false;
-      }
-      fn(*start, rows, src_row);
-    }
-  } else {
-    for (std::size_t row = 0; row < rows; ++row) {
-      const auto start = desc.matrix_element_addr(row, 0);
-      const auto end = desc.matrix_element_addr(row, cols - 1);
-      if (!start || !end) {
-        return false;
-      }
-      fn(*start, cols, row);
-    }
+  const auto mem_rows = transpose ? cols : rows;
+  const auto mem_cols = transpose ? rows : cols;
+  for (std::size_t row = 0; row < mem_rows; ++row) {
+    const auto start = desc.matrix_element_addr(row, 0);
+    const auto end = desc.matrix_element_addr(row, mem_cols - 1);
+    if (!start || !end) return false;
+    fn(*start, mem_cols, row);
   }
   return true;
 }
@@ -140,10 +123,10 @@ bool for_each_block_run(const MatrixDescView &desc, std::size_t rows, std::size_
 // probed as a whole; a run rejected by the address space falls back to the
 // per-element path so the exact fault address is preserved. Returns nullopt
 // for that fallback and config_error for an address overflow.
-template <typename Reg>
+template <typename Desc, typename Reg>
 std::optional<ExecuteResult>
-try_contiguous_block(const MblkInstr &instr, ExecContext &ctx, const MatrixDescView &desc, Reg &reg,
-                     std::size_t rows, std::size_t cols, bool transpose) {
+try_contiguous_block(const MblkInstr &instr, ExecContext &ctx, const DescriptorView<Desc> &desc,
+                     Reg &reg, std::size_t rows, std::size_t cols, bool transpose) {
   using Element = typename Reg::value_type;
   const bool store = is_store(instr.op);
   // The ISA defines stores in destination row-major order; a transposed store
@@ -203,8 +186,8 @@ template <NpuDomain Domain> ExecuteResult block_access(const MblkInstr &instr, E
   if (!valid_domain_config(config)) {
     return config_error();
   }
-  MatrixDescView desc(descriptor);
-  if (!desc.is_valid() || !transform_legal(instr, desc.descriptor())) {
+  DescriptorView desc(descriptor);
+  if (!desc.is_valid()) {
     return config_error();
   }
   const auto rows = std::size_t{config.rows};
@@ -214,31 +197,27 @@ template <NpuDomain Domain> ExecuteResult block_access(const MblkInstr &instr, E
     return config_error();
   }
 
-  const bool transpose = desc.descriptor().transform;
+  const bool transpose = desc.transposed();
   using Element = typename std::remove_reference_t<decltype(reg)>::value_type;
 #ifdef CONFIG_MTRACE
   const auto trace_descriptor = desc.descriptor();
   const auto trace_elem = static_cast<std::uint8_t>(sizeof(Element));
 #endif
 
-  // A contiguous run per row is the common case and avoids the per-element
-  // address-space calls. Multi-byte elements only take this path on a
-  // little-endian host because the raw bytes are copied directly.
+  // Copy each memory row in one call when the host byte order permits it.
   if constexpr (sizeof(Element) == 1 || std::endian::native == std::endian::little) {
-    if (desc.descriptor().col_stride_bytes == static_cast<std::int32_t>(sizeof(Element))) {
-      const auto fast = try_contiguous_block(instr, ctx, desc, reg, rows, cols, transpose);
-      if (fast) {
-        if (fast->status == StepStatus::retired) {
-          desc.commit_base(*next_base);
+    const auto fast = try_contiguous_block(instr, ctx, desc, reg, rows, cols, transpose);
+    if (fast) {
+      if (fast->status == StepStatus::retired) {
+        desc.commit_base(*next_base);
 #ifdef CONFIG_MTRACE
-          if (ctx.trace) {
-            trace_matrix_move(*ctx.trace, instr, trace_descriptor, rows, cols, trace_elem,
-                              transpose);
-          }
-#endif
+        if (ctx.trace) {
+          trace_matrix_move(*ctx.trace, instr, trace_descriptor.base_addr,
+                            trace_descriptor.row_stride_bytes, rows, cols, trace_elem, transpose);
         }
-        return *fast;
+#endif
       }
+      return *fast;
     }
   }
 
@@ -259,7 +238,8 @@ template <NpuDomain Domain> ExecuteResult block_access(const MblkInstr &instr, E
   desc.commit_base(*next_base);
 #ifdef CONFIG_MTRACE
   if (ctx.trace) {
-    trace_matrix_move(*ctx.trace, instr, trace_descriptor, rows, cols, trace_elem, transpose);
+    trace_matrix_move(*ctx.trace, instr, trace_descriptor.base_addr,
+                      trace_descriptor.row_stride_bytes, rows, cols, trace_elem, transpose);
   }
 #endif
   return result;
@@ -276,8 +256,8 @@ ExecuteResult gather_tile_access(const MblkInstr &instr, ExecContext &ctx) {
   if (!valid_config_of(index_config, DType::u32)) {
     return config_error();
   }
-  MatrixDescView desc(ctx.state.tm[index]);
-  if (!desc.is_valid() || !transform_legal(instr, desc.descriptor())) {
+  DescriptorView desc(ctx.state.tm[index]);
+  if (!desc.is_valid() || desc.transposed()) {
     return config_error();
   }
 

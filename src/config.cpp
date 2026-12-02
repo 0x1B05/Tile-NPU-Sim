@@ -44,7 +44,7 @@ ConfigAccessStatus store_if(T &target, std::uint64_t raw, Accept accept) {
 
 ConfigAccessStatus store_u48(std::uint64_t &target, std::uint64_t raw) {
   if (!fits_u48(raw)) return ConfigAccessStatus::invalid_value;
-  target = raw & 0xffffffffffff;
+  target = raw & U48_MAX;
   return ConfigAccessStatus::success;
 }
 
@@ -92,28 +92,37 @@ ConfigAccessStatus write_field(Config &config, ConfigField field, std::uint64_t 
 }
 
 // Strides are sign-extended so negative values survive cfg.get.
-std::uint64_t read_field(const MatrixDescriptor &desc, ConfigField field) {
+template <typename Desc>
+  requires(std::is_same_v<Desc, TileDescriptor> || std::is_same_v<Desc, AccDescriptor>)
+std::uint64_t read_field(const Desc &desc, ConfigField field) {
   switch (field) {
   case ConfigField::base_addr:        return desc.base_addr;
   case ConfigField::row_stride_bytes: return to_raw(desc.row_stride_bytes);
-  case ConfigField::col_stride_bytes: return to_raw(desc.col_stride_bytes);
-  case ConfigField::transform:        return to_raw(desc.transform);
+  case ConfigField::transform:
+    if constexpr (std::is_same_v<Desc, TileDescriptor>) return to_raw(desc.transform);
+    break;
   case ConfigField::flags:            return to_raw(desc.flags);
-  default:                            unreachable("invalid field for matrix descriptor");
+  default: break;
   }
+  unreachable("invalid field for matrix descriptor");
 }
 
-ConfigAccessStatus write_field(MatrixDescriptor &desc, ConfigField field, std::uint64_t raw) {
+template <typename Desc>
+  requires(std::is_same_v<Desc, TileDescriptor> || std::is_same_v<Desc, AccDescriptor>)
+ConfigAccessStatus write_field(Desc &desc, ConfigField field, std::uint64_t raw) {
   switch (field) {
   case ConfigField::base_addr:        return store_u48(desc.base_addr, raw);
   case ConfigField::row_stride_bytes: return store_if(desc.row_stride_bytes, raw, fits_i32);
-  case ConfigField::col_stride_bytes: return store_if(desc.col_stride_bytes, raw, fits_i32);
   case ConfigField::transform:
-    return store_if(desc.transform, raw, below(to_raw(DescriptorTransform::count)));
+    if constexpr (std::is_same_v<Desc, TileDescriptor>) {
+      return store_if(desc.transform, raw, below(to_raw(DescriptorTransform::count)));
+    }
+    break;
   case ConfigField::flags:
     return store_if(desc.flags, raw, below(to_raw(MatrixIncMode::count)));
-  default: return ConfigAccessStatus::unsupported_field;
+  default: break;
   }
+  return ConfigAccessStatus::unsupported_field;
 }
 
 std::uint64_t read_field(const VectorDescriptor &desc, ConfigField field) {
@@ -177,12 +186,17 @@ constexpr ConfigFieldInfo VC_FIELDS[] = {
     {ConfigField::len,   BitRange{7,  0}}, // field3 = 1
 };
 
-constexpr ConfigFieldInfo MATRIX_DESC_FIELDS[] = {
+constexpr ConfigFieldInfo TILE_DESC_FIELDS[] = {
     {ConfigField::base_addr,        std::nullopt}, // field3 = 0
     {ConfigField::row_stride_bytes, std::nullopt}, // field3 = 1
-    {ConfigField::col_stride_bytes, std::nullopt}, // field3 = 2
+    {ConfigField::flags,            std::nullopt}, // field3 = 2
     {ConfigField::transform,        std::nullopt}, // field3 = 3
-    {ConfigField::flags,            std::nullopt}, // field3 = 4
+};
+
+constexpr ConfigFieldInfo ACC_DESC_FIELDS[] = {
+    TILE_DESC_FIELDS[0],
+    TILE_DESC_FIELDS[1],
+    TILE_DESC_FIELDS[2],
 };
 
 constexpr ConfigFieldInfo VECTOR_DESC_FIELDS[] = {
@@ -215,8 +229,8 @@ consteval bool config_fields_are_valid(const ConfigFieldInfo (&fields)[N], bool 
 static_assert(config_fields_are_valid(TC_FIELDS, true), "invalid TC config fields");
 static_assert(config_fields_are_valid(AC_FIELDS, true), "invalid AC config fields");
 static_assert(config_fields_are_valid(VC_FIELDS, true), "invalid vector config fields");
-static_assert(config_fields_are_valid(MATRIX_DESC_FIELDS, false),
-              "invalid matrix descriptor fields");
+static_assert(config_fields_are_valid(TILE_DESC_FIELDS, false), "invalid tile descriptor fields");
+static_assert(config_fields_are_valid(ACC_DESC_FIELDS, false), "invalid acc descriptor fields");
 static_assert(config_fields_are_valid(VECTOR_DESC_FIELDS, false),
               "invalid vector descriptor fields");
 
@@ -225,8 +239,8 @@ constexpr std::span<const ConfigFieldInfo> fields_for(ConfigRegType reg_type) {
   case ConfigRegType::tc: return TC_FIELDS;
   case ConfigRegType::ac: return AC_FIELDS;
   case ConfigRegType::vc: return VC_FIELDS;
-  case ConfigRegType::tm:
-  case ConfigRegType::am: return MATRIX_DESC_FIELDS;
+  case ConfigRegType::tm: return TILE_DESC_FIELDS;
+  case ConfigRegType::am: return ACC_DESC_FIELDS;
   case ConfigRegType::vm: return VECTOR_DESC_FIELDS;
   default: return {};
   }

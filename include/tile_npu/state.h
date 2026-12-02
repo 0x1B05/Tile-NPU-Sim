@@ -45,11 +45,16 @@ struct Vec32Config {
   std::uint8_t len = 0;
 };
 
-struct MatrixDescriptor {
+struct TileDescriptor {
   std::uint64_t base_addr = 0;
   std::int32_t row_stride_bytes = 0;
-  std::int32_t col_stride_bytes = 0;
   std::uint8_t transform = 0;
+  std::uint8_t flags = 0;
+};
+
+struct AccDescriptor {
+  std::uint64_t base_addr = 0;
+  std::int32_t row_stride_bytes = 0;
   std::uint8_t flags = 0;
 };
 
@@ -65,7 +70,7 @@ enum class MatrixIncMode : std::uint8_t { off = 0, row = 1, col = 2, count };
 // The vector increment-enable values (VM flags[0] in the manual).
 enum class VectorIncMode : std::uint8_t { off = 0, on = 1, count };
 
-// The TM/AM transform values: 0 = normal, 1 = transpose.
+// The TM transform values: 0 = normal, 1 = transpose.
 enum class DescriptorTransform : std::uint8_t { normal = 0, transpose = 1, count };
 
 // Descriptor flags bit layout: a matrix descriptor holds the post-access
@@ -73,6 +78,8 @@ enum class DescriptorTransform : std::uint8_t { normal = 0, transpose = 1, count
 // increment-enable bit.
 inline constexpr std::uint8_t MATRIX_INC_MODE_MASK = 0x3u;
 inline constexpr std::uint8_t VECTOR_INC_ENABLE_MASK = 0x1u;
+
+inline constexpr std::uint64_t U48_MAX = 0xffffffffffff;
 
 class ScalarState {
 public:
@@ -101,8 +108,8 @@ struct State {
   std::array<AccConfig, ACC_REGISTERS> ac{};
   std::array<Vec32Config, VECTOR_REGISTERS> vc{};
 
-  std::array<MatrixDescriptor, TILE_REGISTERS> tm{};
-  std::array<MatrixDescriptor, ACC_REGISTERS> am{};
+  std::array<TileDescriptor, TILE_REGISTERS> tm{};
+  std::array<AccDescriptor, ACC_REGISTERS> am{};
   std::array<VectorDescriptor, VECTOR_REGISTERS> vm{};
 };
 

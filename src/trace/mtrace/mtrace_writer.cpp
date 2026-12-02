@@ -114,7 +114,7 @@ void BinaryMtraceWriter::write_header() {
   if (header_written_) return;
   static constexpr std::uint8_t magic[4] = {'M', 'T', 'R', 'B'};
   out_.write(reinterpret_cast<const char *>(magic), 4);
-  write_u16(out_, 1);  // format version
+  write_u16(out_, 2);  // format version
   write_u16(out_, 1);  // flags: little-endian
   write_u32(out_, 16); // header size
   write_u32(out_, 0);  // reserved
@@ -193,7 +193,6 @@ void BinaryMtraceWriter::write_memory(Buffer &payload, const TraceMemory &memory
     append_u8(payload, memory.rows);
     append_u8(payload, memory.cols);
     append_svarint(payload, memory.row_stride);
-    append_svarint(payload, memory.col_stride);
   }
 }
 

@@ -39,7 +39,15 @@ TEST_CASE(config_fields) {
 
   const auto field = tile_npu::decode_config_field(ConfigRegType::tm, 2);
   check(field.has_value(), "TM field code 2 maps to a field");
-  check_eq(*field, ConfigField::col_stride_bytes, "decode TM field code");
+  check_eq(*field, ConfigField::flags, "decode TM field code");
+  const auto tm_transform = tile_npu::decode_config_field(ConfigRegType::tm, 3);
+  check(tm_transform.has_value(), "TM field code 3 maps to transform");
+  check_eq(*tm_transform, ConfigField::transform, "decode TM transform field code");
+  check(!tile_npu::decode_config_field(ConfigRegType::am, 3).has_value(),
+        "reject unsupported AM transform field code");
+  check_eq(tile_npu::write_config_field_range(state, ConfigRegType::am, {.dest = 0},
+                                              ConfigField::transform, 1),
+           ConfigAccessStatus::unsupported_field, "AM rejects transform writes");
   check(!tile_npu::decode_config_field(ConfigRegType::ac, 4).has_value(),
         "reject unsupported AC field code");
   check(!tile_npu::decode_config_field(static_cast<ConfigRegType>(8), 0).has_value(),

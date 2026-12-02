@@ -16,25 +16,21 @@ _start:
     CFG_SETI  5, 0, 1, 2, 0
     CFG_SETI  5, 0, 2, 3, 0
     CFG_SETI  6, 0, 1, 3, 0
-    CFG_SETI  6, 0, 2, 1, 0
-    # tc2: i8, 2x3; tm2: row_stride = 3, col_stride = 1
+    # tc2: i8, 2x3; tm2: row_stride = 3
     CFG_SETI  5, 0, 0, 0, 2
     CFG_SETI  5, 0, 1, 2, 2
     CFG_SETI  5, 0, 2, 3, 2
     CFG_SETI  6, 0, 1, 3, 2
-    CFG_SETI  6, 0, 2, 1, 2
-    # ac2: dtype = i32 (2), 2x2; am2: row_stride = 8, col_stride = 4
+    # ac2: dtype = i32 (2), 2x2; am2: row_stride = 8
     CFG_SETI  5, 1, 0, 2, 2
     CFG_SETI  5, 1, 1, 2, 2
     CFG_SETI  5, 1, 2, 2, 2
     CFG_SETI  6, 1, 1, 8, 2
-    CFG_SETI  6, 1, 2, 4, 2
-    # ac3: dtype = f32 (4), 2x2; am3: row_stride = 8, col_stride = 4
+    # ac3: dtype = f32 (4), 2x2; am3: row_stride = 8
     CFG_SETI  5, 1, 0, 4, 3
     CFG_SETI  5, 1, 1, 2, 3
     CFG_SETI  5, 1, 2, 2, 3
     CFG_SETI  6, 1, 1, 8, 3
-    CFG_SETI  6, 1, 2, 4, 3
     # vc4: dtype = i32 (2), len = 2; vm4: stride = 4
     CFG_SETI  5, 2, 0, 2, 4
     CFG_SETI  5, 2, 1, 2, 4

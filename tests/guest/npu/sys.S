@@ -15,7 +15,6 @@ _start:
     CFG_SETI  5, 0, 1, 2, 0
     CFG_SETI  5, 0, 2, 2, 0
     CFG_SETI  6, 0, 1, 2, 0
-    CFG_SETI  6, 0, 2, 1, 0
 
     # tfill t0, 0x5A; the fences must not disturb the surrounding operations.
     TFILL     0, 0x5A

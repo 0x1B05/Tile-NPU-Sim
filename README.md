@@ -65,7 +65,7 @@ where `gpr` points to 32 `uint64_t` registers and `pc` points to one `uint64_t`.
 `difftest_configcpy(type, words, to_ref)` transfers one complete configuration
 register group. The type is the ISA CFG_REG selector (TC, TM, AC, AM, VC, VM
 in that order), not the ordinal of the C++ enum. Each register uses its ISA
-layout: 1, 4, 1, 4, 1 or 3 words respectively. The buffer contains consecutive
+layout: 1, 3, 1, 3, 1 or 3 words respectively. The buffer contains consecutive
 registers starting at index zero, least-significant 32-bit word first. Normal
 comparison reads from the reference; debugger reattachment restores it.
 

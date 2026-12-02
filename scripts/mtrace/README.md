@@ -55,7 +55,9 @@ with TraceReader("mtrace.mtrb") as trace:
 vector/Acc `fmadd` (`vfmadd`/`afmadd`); other vector operations report 0.
 `Endpoint` fields: `kind`, `index`, `bytes`, `elem`, `shape`, `part`.
 `Memory` fields: `pattern`, `region`, `addr`, `elem`, `count`, `stride`,
-`rows`, `cols`, `row_stride`, `col_stride`, `order`, `desc`.
+`rows`, `cols`, `row_stride`, `order`, `desc`. For a block in a version 2
+trace, columns advance by `elem` bytes. The reader also supports version 1
+traces and exposes their explicit column stride as `legacy_col_stride`.
 
 `seq` is the zero-based event ordinal reconstructed by the reader; it is not
 stored in the file.

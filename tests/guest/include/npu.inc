@@ -8,15 +8,14 @@
 # Config field numbers (field3 / field5).
 .equ CF_DTYPE,    0   # TC/AC/VC dtype; TM/AM/VM base_addr
 .equ CF_ROWS,     1   # TC/AC rows; TM/AM row_stride_bytes
-.equ CF_COLS,     2   # TC/AC cols; TM/AM col_stride_bytes; VM flags
-.equ CF_LAYOUT,   3   # TC/AC layout; TM/AM transform
+.equ CF_COLS,     2   # TC/AC cols
+.equ CF_LAYOUT,   3   # TC/AC layout
 .equ CF_LEN,      1   # VC len; VM stride_bytes
 .equ CF_BASE,     0
 .equ CF_RSTRIDE,  1
-.equ CF_CSTRIDE,  2
-.equ CF_FLAGS,    4
 .equ CF_STRIDE,   1
-.equ CF_VFLAGS,   2
+.equ CF_FLAGS,    2   # TM/AM/VM
+.equ CF_TRANSFORM, 3  # TM only
 
 # Config type codes: sel3 = {sel2, CM}, CM = 0 compute / 1 memory.
 .equ SEL_TC, 0

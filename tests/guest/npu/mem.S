@@ -26,16 +26,14 @@ _start:
     # vc2: dtype = u32 (3), len = 2 (gather index vector)
     CFG_SETI  5, 2, 0, 3, 2
     CFG_SETI  5, 2, 1, 2, 2
-    # tm0: base = srcbuf, row_stride = 2, col_stride = 1
+    # tm0: base = srcbuf, row_stride = 2
     lla       x3, srcbuf
     CFG_REG   0, 1, 0, 0, 3, 0
     CFG_SETI  6, 0, 1, 2, 0
-    CFG_SETI  6, 0, 2, 1, 0
-    # tm2: base = gthbuf, row_stride = 2, col_stride = 1
+    # tm2: base = gthbuf, row_stride = 2
     lla       x3, gthbuf
     CFG_REG   0, 1, 0, 0, 3, 2
     CFG_SETI  6, 0, 1, 2, 2
-    CFG_SETI  6, 0, 2, 1, 2
     # vm2: base = idxbuf, stride = 4
     lla       x3, idxbuf
     CFG_REG   2, 1, 0, 0, 3, 2
@@ -53,11 +51,11 @@ _start:
     bne       x4, x5, fail
 
     # Transposed tload: transform = 1 swaps the address indices.
-    CFG_SETI  6, 0, 3, 1, 0
+    CFG_SETI  6, 0, CF_TRANSFORM, 1, 0
     lla       x3, srcbuf
     CFG_REG   0, 1, 0, 0, 3, 0
     TLOAD     0
-    CFG_SETI  6, 0, 3, 0, 0
+    CFG_SETI  6, 0, CF_TRANSFORM, 0, 0
     lla       x3, dstbuf
     CFG_REG   0, 1, 0, 0, 3, 0
     TSTORE    0
@@ -92,22 +90,20 @@ _start:
     li        a0, 4
     bne       x4, x5, fail
 
-    # Negative strides with u32 indices: base = gthbuf + 3, row_stride = -2,
-    # col_stride = -1, indices = {1, 0} select {20, 10} and {40, 30}.
-    lla       x3, gthbuf + 3
+    # Negative row stride: base = gthbuf + 2, row_stride = -2.
+    # Indices {1, 0} select {10, 20} and {30, 40}.
+    lla       x3, gthbuf + 2
     CFG_REG   0, 1, 0, 0, 3, 2
     CFG_SETI  6, 0, 1, -2, 2
-    CFG_SETI  6, 0, 2, -1, 2
     VLOAD     2
     TGATHER   2, 2
     lla       x3, gthdst
     CFG_REG   0, 1, 0, 0, 3, 2
     CFG_SETI  6, 0, 1, 2, 2
-    CFG_SETI  6, 0, 2, 1, 2
     TSTORE    2
     FENCE_MEM
     lw        x4, 0(x3)
-    li        x5, 0x1e280a14  # bytes {20, 10, 40, 30}
+    li        x5, 0x281e140a  # bytes {10, 20, 30, 40}
     li        a0, 5
     bne       x4, x5, fail
 
@@ -115,7 +111,7 @@ _start:
     lla       x3, srcbuf
     CFG_REG   0, 1, 0, 0, 3, 0
     CFG_SETI  6, 0, 1, 2, 0
-    CFG_SETI  6, 0, 4, 1, 0
+    CFG_SETI  6, 0, CF_FLAGS, 1, 0
     TLOAD     0
     CFG_REG   0, 1, 2, 0, 0, 5  # cfg.get x5, tm0, base_addr
     lla       x6, srcbuf + 4

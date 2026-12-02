@@ -48,7 +48,6 @@ TEST_CASE(mtrace_tload_block) {
   tile_cfg(state, 0, DType::i8, 2, 2);
   state.tm[0].base_addr = DATA;
   state.tm[0].row_stride_bytes = 2;
-  state.tm[0].col_stride_bytes = 1;
   poke(memory, DATA, {1, 2, 3, 4});
 
   check_eq(sim.step().status, StepStatus::retired, "tload retires");
@@ -73,7 +72,6 @@ TEST_CASE(mtrace_tload_block) {
   check_eq(event.mem.rows, std::uint8_t{2}, "memory rows");
   check_eq(event.mem.cols, std::uint8_t{2}, "memory cols");
   check_eq(event.mem.row_stride, std::int32_t{2}, "row stride");
-  check_eq(event.mem.col_stride, std::int32_t{1}, "col stride");
   check_eq(event.mem.desc_index, std::uint8_t{0}, "tm descriptor");
 }
 
