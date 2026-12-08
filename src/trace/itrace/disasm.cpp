@@ -16,7 +16,7 @@ namespace {
 
 // RV64 ABI names are used for scalar instructions. NPU scalar operands use
 // xN so that an Acc register named a0 cannot be confused with scalar a0.
-constexpr std::array<std::string_view, 32> ABI_NAMES = {
+constexpr std::array<std::string_view, NUM_SCALAR_REGS> ABI_NAMES = {
     "zero", "ra", "sp", "gp", "tp",  "t0",  "t1", "t2", "s0", "s1", "a0",
     "a1",   "a2", "a3", "a4", "a5",  "a6",  "a7", "s2", "s3", "s4", "s5",
     "s6",   "s7", "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6",
@@ -28,71 +28,12 @@ std::string abi_reg(RegisterIndex index) {
 
 std::string x_reg(RegisterIndex index) { return "x" + std::to_string(index); }
 
-std::string npu_reg(const NpuRegister &reg) {
-  return std::string(1, domain_char(reg.domain)) + std::to_string(reg.index);
-}
+std::string reg(NpuRegister r) { return prefix(r.domain) + std::to_string(r.index); }
 
-std::string index_operand(const IndexOperand &index) {
-  return std::visit(Overloaded{
-                        [](ImmediateIndex imm) { return std::to_string(imm.value); },
-                        [](ScalarRegister reg) { return x_reg(reg.index); },
-                    },
-                    index);
-}
-
-std::string npu_operand(const NpuOperand &operand) {
-  return std::visit(Overloaded{
-                        [](NpuRegister reg) { return npu_reg(reg); },
-                        [](ScalarRegister reg) { return x_reg(reg.index); },
-                    },
-                    operand);
-}
-
-std::string_view config_name(ConfigRegType type) {
-  switch (type) {
-  case ConfigRegType::tc: return "tc";
-  case ConfigRegType::ac: return "ac";
-  case ConfigRegType::vc: return "vc";
-  case ConfigRegType::tm: return "tm";
-  case ConfigRegType::am: return "am";
-  case ConfigRegType::vm: return "vm";
-  default: return "?";
-  }
-}
-
-std::string_view field_name(ConfigField field) {
-  switch (field) {
-  case ConfigField::dtype: return "dtype";
-  case ConfigField::rows: return "rows";
-  case ConfigField::cols: return "cols";
-  case ConfigField::layout: return "layout";
-  case ConfigField::len: return "len";
-  case ConfigField::base_addr: return "base_addr";
-  case ConfigField::row_stride_bytes: return "row_stride_bytes";
-  case ConfigField::transform: return "transform";
-  case ConfigField::flags: return "flags";
-  case ConfigField::stride_bytes: return "stride_bytes";
-  }
-  return "?";
-}
-
-std::string config_reg(ConfigRegType type, RegisterIndex index) {
-  return std::string(config_name(type)) + std::to_string(index);
-}
-
-std::string fill_name(Fill5Code code) {
-  constexpr std::array<std::string_view, 9> FILL_NAMES = {"0",   "1",    "-1",   "2",   "-2",
-                                                          "0.5", "-0.5", "+inf", "-inf"};
-  if (code.code < FILL_NAMES.size()) return std::string(FILL_NAMES[code.code]);
-  return "fill5(" + std::to_string(code.code) + ")";
-}
-
-std::string fill_operand(const FillOperand &fill) {
-  return std::visit(Overloaded{
-                        [](Fill5Code code) { return fill_name(code); },
-                        [](ScalarRegister reg) { return x_reg(reg.index); },
-                    },
-                    fill);
+std::string source_name(const RegisterSource &src) {
+  return std::visit(Overloaded{[](NpuRegister r) { return reg(r); },
+                               [](ScalarRegister x) { return x_reg(x.index); }},
+                    src);
 }
 
 std::string scalar_instr(const DecodedScalarInstr &instr, std::uint64_t pc) {
@@ -212,190 +153,118 @@ std::string scalar_instr(const DecodedScalarInstr &instr, std::uint64_t pc) {
   case ScalarOp::remuw: out << "remuw " << rd << ", " << rs1 << ", " << rs2; break;
   case ScalarOp::fence: out << "fence"; break;
   case ScalarOp::fence_i: out << "fence.i"; break;
-  case ScalarOp::ecall: out << "ecall"; break;
   case ScalarOp::ebreak: out << "ebreak"; break;
   }
   return out.str();
 }
 
 std::string npu_instr(const DecodedNpuInstr &instr) {
-  return std::visit(
+  std::ostringstream out;
+  std::visit([&](const auto &op) { out << mnemonic(op) << ' '; }, instr);
+  std::visit(
       Overloaded{
-          [](const MblkInstr &i) {
-            std::ostringstream out;
-            const auto d = domain_char(i.reg.domain);
-            switch (i.op) {
-            case MblkOp::load: out << d << "load " << npu_reg(i.reg); break;
-            case MblkOp::store: out << d << "store " << npu_reg(i.reg); break;
-            case MblkOp::gather:
-              out << d << "load.gather " << npu_reg(i.reg) << ", v" << int(i.gather_src);
-              break;
-            }
-            return out.str();
+          [&](const MemInstr &op) {
+            out << reg(op.reg) << ", ";
+            if (op.op != MemOp::gather) out << op.offset;
+            out << '(' << x_reg(op.base) << ')';
+            if (op.op == MemOp::gather) out << ", v" << unsigned(op.gather_index);
           },
-          [](const FillInstr &i) {
-            std::ostringstream out;
-            const bool scalar = std::holds_alternative<ScalarRegister>(i.value);
-            out << fill_mnemonic(i.dest.domain, scalar) << ' ' << npu_reg(i.dest) << ", ";
-            if (scalar) {
-              out << x_reg(std::get<ScalarRegister>(i.value).index);
-            } else {
-              out << hex16(std::get<FillImm16>(i.value).bits);
-            }
-            return out.str();
+          [&](const FillInstr &op) {
+            out << reg(op.dest) << ", "
+                << std::visit(Overloaded{[](ScalarRegister x) { return x_reg(x.index); },
+                                         [](std::uint16_t bits) { return hex16(bits); }},
+                              op.source);
           },
-          [](const MoveInstr &i) {
-            return move_mnemonic(i.dest.domain) + " " + npu_reg(i.dest) + ", " + npu_reg(i.src);
+          [&](const CopyInstr &op) { out << reg(op.dest) << ", " << reg(op.src); },
+          [&](const RowLaneInstr &op) {
+            const auto idx =
+                "[" +
+                std::visit(Overloaded{[](ScalarRegister x) { return x_reg(x.index); },
+                                      [](std::uint8_t index) { return std::to_string(index); }},
+                           op.index) +
+                "]";
+            const bool insert = op.op == RowLaneOp::insert_row || op.op == RowLaneOp::insert_lane;
+            out << reg(op.dest) << (insert ? idx : "") << ", " << source_name(op.src)
+                << (insert ? "" : idx);
           },
-          [](const RowInstr &i) {
-            std::ostringstream out;
-            if (i.op == RowOp::insert) {
-              out << "ainsert.row " << npu_reg(i.matrix) << "[" << index_operand(i.index) << "], "
-                  << npu_reg(i.vector);
-            } else {
-              out << "aextract.row " << npu_reg(i.vector) << ", " << npu_reg(i.matrix) << "["
-                  << index_operand(i.index) << "]";
-            }
-            return out.str();
+          [&](const EbinInstr &op) {
+            out << reg(op.dest) << ", " << reg(op.lhs) << ", " << source_name(op.rhs);
           },
-          [](const LaneInsertInstr &i) {
-            return "vinsert " + npu_reg(i.dest) + "[" + index_operand(i.index) + "], " +
-                   x_reg(i.src.index);
+          [&](const BcastInstr &op) {
+            out << reg(op.dest) << ", " << reg(op.matrix) << ", " << reg(op.vector);
           },
-          [](const LaneBroadcastInstr &i) {
-            return "vbroadcast " + npu_reg(i.dest) + ", " + npu_reg(i.src) + "[" +
-                   index_operand(i.index) + "]";
+          [&](const EunInstr &op) { out << reg(op.dest) << ", " << reg(op.src); },
+          [&](const FmaInstr &op) {
+            out << reg(op.dest) << ", " << reg(op.lhs) << ", " << reg(op.rhs) << ", "
+                << reg(op.addend);
           },
-          [](const MmaInstr &i) {
-            return mma_mnemonic(i.op) + " " + npu_reg(i.dest) + ", " + npu_reg(i.src_a) + ", " +
-                   npu_reg(i.src_b);
+          [&](const MaskInstr &op) {
+            const char *fill = op.fill == 0            ? "+0.0"
+                               : op.fill == 0x3f800000 ? "+1.0"
+                               : op.fill == 0xbf800000 ? "-1.0"
+                               : op.fill == 0x7f800000 ? "+inf"
+                                                       : "-inf";
+            out << reg(op.dest) << ", " << reg(op.src) << ", " << x_reg(op.bounds) << ", " << fill;
           },
-          [](const VmmaInstr &i) {
-            return vmma_mnemonic(i.op) + " " + npu_reg(i.dest) + ", " + npu_reg(i.src_a) + "[" +
-                   std::to_string(i.row) + "], " + npu_reg(i.src_b);
+          [&](const ReduceInstr &op) {
+            out << reg(op.dest) << ", ";
+            if (op.op == ReduceOp::argmax) out << reg(op.value_dest) << ", ";
+            out << reg(op.src);
           },
-          [](const AdequantInstr &i) {
-            return adequant_mnemonic() + " " + npu_reg(i.dest) + ", " + npu_reg(i.src) + ", v" +
-                   std::to_string(i.col_scale) + ", v" + std::to_string(i.row_scale);
+          [&](const MmaInstr &op) {
+            out << reg(op.dest) << ", " << reg(op.lhs);
+            if (op.vector) out << '[' << unsigned(op.row) << ']';
+            out << ", " << reg(op.rhs);
           },
-          [](const VdequantInstr &i) {
-            return vdequant_mnemonic() + " " + npu_reg(i.dest) + ", " + npu_reg(i.src) + ", v" +
-                   std::to_string(i.col_scale) + ", v" + std::to_string(i.row_scale);
+          [&](const DrainInstr &op) {
+            out << reg(op.dest) << ", " << reg(op.src) << ", " << reg(op.row_scale) << ", "
+                << reg(op.col_scale);
           },
-          [](const EbinInstr &i) {
-            std::ostringstream out;
-            const bool scalar = std::holds_alternative<ScalarRegister>(i.src2);
-            out << ebin_mnemonic(i.dest.domain, i.op, scalar) << ' ' << npu_reg(i.dest) << ", "
-                << npu_reg(i.src1) << ", " << npu_operand(i.src2);
-            return out.str();
-          },
-          [](const EunInstr &i) {
-            return eun_mnemonic(i.dest.domain, i.op) + " " + npu_reg(i.dest) + ", " +
-                   npu_reg(i.src);
-          },
-          [](const CmpInstr &i) {
-            std::ostringstream out;
-            const bool scalar = std::holds_alternative<ScalarRegister>(i.src2);
-            out << cmp_mnemonic(i.op, scalar) << ' ' << npu_reg(i.dest) << ", " << npu_reg(i.src1)
-                << ", " << npu_operand(i.src2);
-            return out.str();
-          },
-          [](const BcastInstr &i) {
-            std::ostringstream out;
-            out << bcast_mnemonic(i.op, i.by_col) << ' ' << npu_reg(i.dest) << ", "
-                << npu_reg(i.src1) << ", " << npu_reg(i.vector);
-            return out.str();
-          },
-          [](const Er4Instr &i) {
-            std::ostringstream out;
-            out << er4_mnemonic(i.dest.domain, i.op) << ' ' << npu_reg(i.dest) << ", "
-                << npu_reg(i.arg) << ", " << npu_reg(i.src1) << ", " << npu_reg(i.src2);
-            return out.str();
-          },
-          [](const MaskInstr &i) {
-            std::ostringstream out;
-            const bool scalar = std::holds_alternative<ScalarRegister>(i.fill);
-            out << mask_mnemonic(i.dest.domain, i.op, scalar) << ' ' << npu_reg(i.dest) << ", "
-                << npu_reg(i.src) << ", " << x_reg(i.bound) << ", " << fill_operand(i.fill);
-            return out.str();
-          },
-          [](const AreduceInstr &i) {
-            return areduce_mnemonic(i.op) + " " + npu_reg(i.dest) + ", " + npu_reg(i.src);
-          },
-          [](const AreduceArgmaxInstr &i) {
-            return areduce_argmax_mnemonic() + " " + npu_reg(i.index_dest) + ", " +
-                   npu_reg(i.value_dest) + ", " + npu_reg(i.src);
-          },
-          [](const VreduceInstr &i) {
-            return vreduce_mnemonic(i.op) + " " + npu_reg(i.dest) + ", " + npu_reg(i.src);
-          },
-          [](const VreduceArgmaxInstr &i) {
-            return vreduce_argmax_mnemonic() + " " + npu_reg(i.index_dest) + ", " +
-                   npu_reg(i.value_dest) + ", " + npu_reg(i.src);
-          },
-          [](const AquantInstr &i) {
-            std::ostringstream out;
-            out << aquant_mnemonic() << ' ' << npu_reg(i.dest) << ", " << npu_reg(i.src) << ", v"
-                << int(i.scale);
-            return out.str();
-          },
-          [](const TdequantInstr &i) {
-            return tdequant_mnemonic() + " " + npu_reg(i.dest) + ", " + npu_reg(i.src) + ", v" +
-                   std::to_string(i.scale);
-          },
-          [](const CfgSetiInstr &i) {
-            return "cfg.seti " + config_reg(i.reg_type, i.dest) + ", " +
-                   std::string(field_name(i.field)) + ", " + std::to_string(i.imm);
-          },
-          [](const CfgSetxInstr &i) {
-            std::ostringstream out;
-            out << "cfg.setx " << config_reg(i.reg_type, i.dest) << ", " << field_name(i.field)
-                << ", " << x_reg(i.src);
-            if (i.n != 0) out << ", " << int(i.n);
-            return out.str();
-          },
-          [](const CfgCopyInstr &i) {
-            std::ostringstream out;
-            out << "cfg.copy " << config_reg(i.reg_type, i.dest) << ", "
-                << config_reg(i.reg_type, i.src);
-            if (i.n != 0) out << ", " << int(i.n);
-            return out.str();
-          },
-          [](const CfgGetInstr &i) {
-            return "cfg.get " + x_reg(i.dest) + ", " + config_reg(i.reg_type, i.src) + ", " +
-                   std::string(field_name(i.field));
-          },
-          [](const CfgSetwInstr &i) {
-            std::ostringstream out;
-            out << "cfg.setw " << config_reg(i.reg_type, i.dest) << ", " << x_reg(i.src);
-            if (i.n != 0) out << ", " << int(i.n);
-            return out.str();
-          },
-          [](const CfgGetwInstr &i) {
-            return "cfg.getw " + x_reg(i.dest) + ", " + config_reg(i.reg_type, i.src);
-          },
-          [](const SysInstr &i) {
-            switch (i.op) {
-            case SysOp::fence_mem: return std::string("fence.mem");
-            case SysOp::fence_sa: return std::string("fence.sa");
-            case SysOp::fence_all: return std::string("fence.all");
-            case SysOp::kernel_end: return std::string("kernel.end");
-            }
-            return std::string("sys?");
-          },
-      },
+          [&](const QuantInstr &op) {
+            out << reg(op.dest) << ", " << reg(op.src) << ", " << reg(op.scale);
+          }},
       instr);
+  return out.str();
 }
 
+std::string config_instr(const NpuConfigInstr &instr) {
+  std::ostringstream out;
+  std::visit(Overloaded{[&](CfgSetiInstr op) {
+                          const auto name = pool_name(op.pool);
+                          out << name << ".seti " << name << unsigned(op.slot) << ", ";
+                          if (op.pool == ConfigPool::mc)
+                            out << (op.immediate & 31) << ", " << (op.immediate >> 8);
+                          else
+                            out << op.immediate;
+                        },
+                        [&](CfgSetxInstr op) {
+                          const auto name = pool_name(op.pool);
+                          out << name << ".setx " << name << unsigned(op.slot) << ", "
+                              << x_reg(op.a);
+                          if (op.pool == ConfigPool::mc) out << ", " << x_reg(op.b);
+                        },
+                        [&](CfgBindInstr op) {
+                          out << (op.memory ? "bind.mem " : "bind.cfg ") << reg(op.first) << ", "
+                              << (op.memory                           ? "md"
+                                  : op.first.domain == NpuDomain::vec ? "vc"
+                                                                      : "mc")
+                              << unsigned(op.slot);
+                          if (op.additional) out << ", " << unsigned(op.additional);
+                        }},
+             instr);
+  return out.str();
+}
 } // namespace
 
 std::string disassemble(std::uint64_t pc, const std::optional<DecodedInstr> &decoded) {
   if (!decoded) return "illegal";
-  return std::visit(Overloaded{
-                        [&](const DecodedScalarInstr &instr) { return scalar_instr(instr, pc); },
-                        [&](const DecodedNpuInstr &instr) { return npu_instr(instr); },
-                    },
+  return std::visit(Overloaded{[&](const DecodedScalarInstr &op) { return scalar_instr(op, pc); },
+                               [](const DecodedNpuInstr &op) { return npu_instr(op); },
+                               [](const NpuConfigInstr &op) { return config_instr(op); },
+                               [](SysInstr op) -> std::string {
+                                 constexpr std::array names{"fence.mem", "fence.all", "kernel.end"};
+                                 return names.at(static_cast<unsigned>(op.op));
+                               }},
                     *decoded);
 }
-
 } // namespace tile_npu::trace

@@ -1,249 +1,172 @@
-#include "validate.h"
-
-#include "config.h"
-#include "domain.h"
-#include "op_info.h"
-#include "tile_npu/state.h"
+#include "execute.h"
+#include "operand.h"
 #include "utils/common.h"
-
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <optional>
-#include <variant>
+#include <algorithm>
 
 namespace tile_npu {
 namespace {
 
-bool in_range(NpuRegister reg) { return reg.index < domain_register_count(reg.domain); }
+using enum NpuDomain;
 
-bool in_range(ScalarRegister reg) { return reg.index < SCALAR_REGISTERS; }
-
-// E_BIN/E_CMP src2: a same-domain register or a Scalar register.
-bool src2_in_range(const NpuOperand &src2, NpuDomain domain) {
-  return std::visit(
-      Overloaded{[domain](NpuRegister reg) { return reg.domain == domain && in_range(reg); },
-                 [](ScalarRegister reg) { return in_range(reg); }},
-      src2);
+bool valid_matc(const State &state, NpuRegister reg, Shape shape) {
+  const auto &c = state.c[reg.index];
+  return c.valid && c.bounds.max_row + 1 == shape.rows && c.bounds.max_col + 1 == shape.cols;
 }
-
-// The register-numbered index form names a Scalar register; the immediate
-// form carries no structure to check (row/lane bounds are dynamic).
-bool index_in_range(const IndexOperand &index) {
-  return std::visit(Overloaded{[](ImmediateIndex) { return true; },
-                               [](ScalarRegister reg) { return in_range(reg); }},
-                    index);
-}
-
-// The register form names a Scalar register; the fill5 form is legal for
-// codes 0-8 (codes 5-8 are f32-only, a dynamic dtype check).
-bool fill_in_range(const FillOperand &fill) {
-  return std::visit(Overloaded{[](Fill5Code code) { return code.code <= FILL5_MAX; },
-                               [](ScalarRegister reg) { return in_range(reg); }},
-                    fill);
-}
-
-template <typename Op, typename Info, std::size_t Size>
-bool assigned_op(Op op, const std::array<std::optional<Info>, Size> &table) {
-  const auto code = static_cast<std::uint8_t>(op);
-  return code < Size && table[code].has_value();
-}
-
-bool valid_structure(const EbinInstr &instr) {
-  if (!is_ebin_op(instr.op, instr.dest.domain)) return false;
-  return instr.src1.domain == instr.dest.domain && in_range(instr.dest) && in_range(instr.src1) &&
-         src2_in_range(instr.src2, instr.dest.domain);
-}
-
-bool valid_structure(const EunInstr &instr) {
-  if (!is_eun_op(instr.op, instr.dest.domain)) return false;
-  return instr.src.domain == instr.dest.domain && in_range(instr.dest) && in_range(instr.src);
-}
-
-bool valid_structure(const CmpInstr &instr) {
-  if (!assigned_op(instr.op, CMP_BY_FUNCT3) || instr.dest.domain != NpuDomain::vec32) {
-    return false;
-  }
-  return instr.src1.domain == instr.dest.domain && in_range(instr.dest) && in_range(instr.src1) &&
-         src2_in_range(instr.src2, instr.dest.domain);
-}
-
-bool valid_structure(const BcastInstr &instr) {
-  if (instr.dest.domain != NpuDomain::acc || instr.vector.domain != NpuDomain::vec32 ||
-      !is_ebin_op(instr.op, NpuDomain::acc)) {
-    return false;
-  }
-  return instr.src1.domain == instr.dest.domain && in_range(instr.dest) && in_range(instr.src1) &&
-         in_range(instr.vector);
-}
-
-bool valid_structure(const Er4Instr &instr) {
-  if (!is_er4_op(instr.op, instr.dest.domain)) return false;
-  return instr.arg.domain == instr.dest.domain && instr.src1.domain == instr.dest.domain &&
-         instr.src2.domain == instr.dest.domain && in_range(instr.dest) && in_range(instr.arg) &&
-         in_range(instr.src1) && in_range(instr.src2);
-}
-
-bool valid_structure(const MaskInstr &instr) {
-  if (!is_mask_op(instr.op, instr.dest.domain)) return false;
-  return fill_in_range(instr.fill) && in_range(ScalarRegister{instr.bound}) &&
-         instr.src.domain == instr.dest.domain && in_range(instr.dest) && in_range(instr.src);
-}
-
-bool valid_structure(const MblkInstr &instr) {
-  const auto &reg = instr.reg;
-  if (!in_range(reg)) {
-    return false;
-  }
-  switch (instr.op) {
-  case MblkOp::load:
-  case MblkOp::store: return true;
-  case MblkOp::gather: return reg.domain != NpuDomain::acc && instr.gather_src < VECTOR_REGISTERS;
-  default: return false;
-  }
-}
-
-bool valid_structure(const FillInstr &instr) {
-  return in_range(instr.dest) &&
-         std::visit(Overloaded{[](FillImm16) { return true; },
-                               [](ScalarRegister reg) { return in_range(reg); }},
-                    instr.value);
-}
-
-bool valid_structure(const MoveInstr &instr) {
-  return instr.dest.domain == instr.src.domain && in_range(instr.dest) && in_range(instr.src);
-}
-
-bool valid_structure(const RowInstr &instr) {
-  switch (instr.op) {
-  case RowOp::insert:
-  case RowOp::extract:
-    return instr.matrix.domain == NpuDomain::acc && instr.vector.domain == NpuDomain::vec32 &&
-           in_range(instr.matrix) && in_range(instr.vector) && index_in_range(instr.index);
-  default: return false;
-  }
-}
-
-bool valid_structure(const LaneInsertInstr &instr) {
-  return instr.dest.domain == NpuDomain::vec32 && in_range(instr.dest) && in_range(instr.src) &&
-         index_in_range(instr.index);
-}
-
-bool valid_structure(const LaneBroadcastInstr &instr) {
-  return instr.dest.domain == NpuDomain::vec32 && instr.dest.domain == instr.src.domain &&
-         in_range(instr.dest) && in_range(instr.src) && index_in_range(instr.index);
-}
-
-bool valid_config_type(ConfigRegType reg_type) {
-  return static_cast<std::uint8_t>(reg_type) < static_cast<std::uint8_t>(ConfigRegType::count);
-}
-
-bool valid_config_index(ConfigRegType reg_type, RegisterIndex index) {
-  return valid_config_type(reg_type) && index < config_register_count(reg_type);
-}
-
-bool valid_config_range(ConfigRegType reg_type, RegisterIndex dest, std::uint8_t n) {
-  return valid_config_type(reg_type) && std::size_t{dest} + n < config_register_count(reg_type);
-}
-
-bool valid_structure(const CfgSetiInstr &instr) {
-  return valid_config_index(instr.reg_type, instr.dest) &&
-         config_field_defined(instr.reg_type, instr.field);
-}
-
-bool valid_structure(const CfgSetxInstr &instr) {
-  return valid_config_range(instr.reg_type, instr.dest, instr.n) &&
-         in_range(ScalarRegister{instr.src}) && config_field_defined(instr.reg_type, instr.field);
-}
-
-bool valid_structure(const CfgCopyInstr &instr) {
-  return valid_config_range(instr.reg_type, instr.dest, instr.n) &&
-         valid_config_index(instr.reg_type, instr.src);
-}
-
-bool valid_structure(const CfgGetInstr &instr) {
-  return in_range(ScalarRegister{instr.dest}) && valid_config_index(instr.reg_type, instr.src) &&
-         config_field_defined(instr.reg_type, instr.field);
-}
-
-bool valid_structure(const CfgSetwInstr &instr) {
-  return is_compute_config(instr.reg_type) &&
-         valid_config_range(instr.reg_type, instr.dest, instr.n) &&
-         in_range(ScalarRegister{instr.src});
-}
-
-bool valid_structure(const CfgGetwInstr &instr) {
-  return is_compute_config(instr.reg_type) && in_range(ScalarRegister{instr.dest}) &&
-         valid_config_index(instr.reg_type, instr.src);
-}
-
-bool valid_structure(const AreduceInstr &instr) {
-  return is_areduce_op(instr.op) && instr.dest.domain == NpuDomain::vec32 && in_range(instr.dest) &&
-         instr.src.domain == NpuDomain::acc && in_range(instr.src);
-}
-
-bool valid_structure(const AreduceArgmaxInstr &instr) {
-  return instr.index_dest.domain == NpuDomain::vec32 && in_range(instr.index_dest) &&
-         instr.value_dest.domain == NpuDomain::vec32 && in_range(instr.value_dest) &&
-         instr.src.domain == NpuDomain::acc && in_range(instr.src);
-}
-
-bool valid_structure(const VreduceInstr &instr) {
-  return is_vreduce_op(instr.op) && instr.dest.domain == NpuDomain::vec32 && in_range(instr.dest) &&
-         instr.src.domain == NpuDomain::vec32 && in_range(instr.src);
-}
-
-bool valid_structure(const VreduceArgmaxInstr &instr) {
-  return instr.index_dest.domain == NpuDomain::vec32 && in_range(instr.index_dest) &&
-         instr.value_dest.domain == NpuDomain::vec32 && in_range(instr.value_dest) &&
-         instr.src.domain == NpuDomain::vec32 && in_range(instr.src);
-}
-
-template <NpuDomain DestDomain, NpuDomain SrcDomain>
-bool valid_matrix_quant(const NpuRegister &dest, const NpuRegister &src, RegisterIndex scale) {
-  return dest.domain == DestDomain && src.domain == SrcDomain && scale < VECTOR_REGISTERS &&
-         in_range(dest) && in_range(src);
-}
-
-bool valid_structure(const AquantInstr &instr) {
-  return valid_matrix_quant<NpuDomain::tile, NpuDomain::acc>(instr.dest, instr.src, instr.scale);
-}
-
-bool valid_structure(const TdequantInstr &instr) {
-  return valid_matrix_quant<NpuDomain::acc, NpuDomain::tile>(instr.dest, instr.src, instr.scale);
-}
-
-bool valid_structure(const MmaInstr &instr) {
-  return instr.op <= MmaOp::nt_acc && instr.dest.domain == NpuDomain::acc && in_range(instr.dest) &&
-         instr.src_a.domain == NpuDomain::tile && in_range(instr.src_a) &&
-         instr.src_b.domain == NpuDomain::tile && in_range(instr.src_b);
-}
-
-bool valid_structure(const AdequantInstr &instr) {
-  return instr.dest.domain == NpuDomain::acc && in_range(instr.dest) &&
-         instr.src.domain == NpuDomain::acc && in_range(instr.src) &&
-         instr.col_scale < VECTOR_REGISTERS && instr.row_scale < VECTOR_REGISTERS;
-}
-
-bool valid_structure(const VmmaInstr &instr) {
-  return instr.op <= VmmaOp::nt_acc && instr.dest.domain == NpuDomain::vec32 &&
-         in_range(instr.dest) && instr.src_a.domain == NpuDomain::tile && in_range(instr.src_a) &&
-         instr.src_b.domain == NpuDomain::tile && in_range(instr.src_b) &&
-         instr.row < MATRIX_EXTENT;
-}
-
-bool valid_structure(const VdequantInstr &instr) {
-  return instr.dest.domain == NpuDomain::vec32 && in_range(instr.dest) &&
-         instr.src.domain == NpuDomain::vec32 && in_range(instr.src) &&
-         instr.col_scale < VECTOR_REGISTERS && instr.row_scale < VECTOR_REGISTERS;
-}
-
-bool valid_structure(const SysInstr &instr) { return instr.op <= SysOp::kernel_end; }
 
 } // namespace
 
 bool valid_structure(const DecodedNpuInstr &instr) {
-  return std::visit([](const auto &decoded) { return valid_structure(decoded); }, instr);
+  const auto reg = [](NpuRegister r, NpuDomain domain) {
+    return r.domain == domain && r.index < register_count(domain);
+  };
+  const auto fp = [&](NpuRegister r) { return reg(r, acc) || reg(r, vec); };
+  const auto x = [](RegisterIndex i) { return i < NUM_SCALAR_REGS; };
+  return std::visit(
+      Overloaded{
+          [&](const MemInstr &op) {
+            auto d = op.reg.domain;
+            if (d > vec || !reg(op.reg, d) || !x(op.base)) return false;
+            if (op.op == MemOp::gather)
+              return (d == lt || d == vec) && op.offset == 0 && op.gather_index < NUM_VEC;
+            const auto scale = default_stride(d);
+            if (op.gather_index || op.offset % scale || op.offset / scale > 1023) return false;
+            switch (op.op) {
+            case MemOp::load: return true;
+            case MemOp::store: return d != rt;
+            case MemOp::load_transposed: return d == lt || d == rt;
+            case MemOp::store_transposed: return d == lt;
+            default: return false;
+            }
+          },
+          [&](const FillInstr &op) {
+            return fp(op.dest) && (!std::holds_alternative<ScalarRegister>(op.source) ||
+                                   x(std::get<ScalarRegister>(op.source).index));
+          },
+          [&](const CopyInstr &op) { return fp(op.dest) && reg(op.src, op.dest.domain); },
+          [&](const RowLaneInstr &op) {
+            if (const auto *i = std::get_if<ScalarRegister>(&op.index);
+                i ? !x(i->index) : std::get<std::uint8_t>(op.index) >= 32)
+              return false;
+            if (op.op == RowLaneOp::insert_lane) {
+              const auto *s = std::get_if<ScalarRegister>(&op.src);
+              return s && x(s->index) && reg(op.dest, vec);
+            }
+            const auto *src = std::get_if<NpuRegister>(&op.src);
+            if (!src) return false;
+            switch (op.op) {
+            case RowLaneOp::insert_row: return reg(op.dest, acc) && reg(*src, vec);
+            case RowLaneOp::extract_row: return reg(op.dest, vec) && reg(*src, acc);
+            case RowLaneOp::broadcast_lane: return reg(op.dest, vec) && reg(*src, vec);
+            default: return false;
+            }
+          },
+          [&](const EbinInstr &op) {
+            return op.op <= BinaryOp::max && fp(op.dest) && reg(op.lhs, op.dest.domain) &&
+                   (std::holds_alternative<ScalarRegister>(op.rhs)
+                        ? x(std::get<ScalarRegister>(op.rhs).index)
+                        : reg(std::get<NpuRegister>(op.rhs), op.dest.domain));
+          },
+          [&](const BcastInstr &op) {
+            return op.op <= BinaryOp::mul && reg(op.dest, acc) && reg(op.matrix, acc) &&
+                   reg(op.vector, vec);
+          },
+          [&](const EunInstr &op) {
+            return op.op <= UnaryOp::rsqrt && fp(op.dest) && reg(op.src, op.dest.domain);
+          },
+          [&](const FmaInstr &op) {
+            const auto d = op.dest.domain;
+            return fp(op.dest) && reg(op.lhs, d) && reg(op.rhs, d) && reg(op.addend, d);
+          },
+          [&](const MaskInstr &op) {
+            return fp(op.dest) &&
+                   (op.op == MaskOp::tail || (op.op == MaskOp::tril && op.dest.domain == acc)) &&
+                   reg(op.src, op.dest.domain) && x(op.bounds) &&
+                   std::ranges::find(MASK_FILLS, op.fill) != MASK_FILLS.end();
+          },
+          [&](const ReduceInstr &op) {
+            return fp(op.src) && reg(op.dest, vec) &&
+                   op.op <= (op.src.domain == vec ? ReduceOp::argmax : ReduceOp::absmax) &&
+                   reg(op.value_dest, vec) &&
+                   (op.op == ReduceOp::argmax ? op.dest != op.value_dest
+                                              : op.value_dest.index == 0);
+          },
+          [&](const MmaInstr &op) {
+            return reg(op.dest, matc) && reg(op.lhs, lt) && reg(op.rhs, rt) &&
+                   (op.vector ? op.row < MATRIX_EXTENT : op.row == 0);
+          },
+          [&](const DrainInstr &op) {
+            return fp(op.dest) && reg(op.src, matc) && reg(op.row_scale, vec) &&
+                   reg(op.col_scale, vec);
+          },
+          [&](const QuantInstr &op) {
+            return ((reg(op.dest, lt) && reg(op.src, acc)) ||
+                    (reg(op.dest, acc) && reg(op.src, lt))) &&
+                   reg(op.scale, vec);
+          }},
+      instr);
 }
 
+bool valid_operands(const DecodedNpuInstr &instr, const State &state) {
+  const auto shape = [&](NpuRegister reg) { return bound_shape(state, reg); };
+  return std::visit(
+      Overloaded{
+          [&](const CopyInstr &op) { return shape(op.dest) == shape(op.src); },
+          [&](const RowLaneInstr &op) {
+            const auto d = shape(op.dest);
+            const auto idx = lane_index(op.index, state.scalar);
+            if (op.op == RowLaneOp::insert_lane) return idx < d.cols;
+            const auto s = shape(std::get<NpuRegister>(op.src));
+            switch (op.op) {
+            case RowLaneOp::insert_row: return idx < d.rows && d.cols == s.cols;
+            case RowLaneOp::extract_row: return idx < s.rows && d.cols == s.cols;
+            case RowLaneOp::broadcast_lane: return idx < s.cols;
+            case RowLaneOp::insert_lane: break;
+            }
+            unreachable("unknown row/lane operation");
+          },
+          [&](const EbinInstr &op) {
+            const auto d = shape(op.dest);
+            return d == shape(op.lhs) && (!std::holds_alternative<NpuRegister>(op.rhs) ||
+                                          d == shape(std::get<NpuRegister>(op.rhs)));
+          },
+          [&](const BcastInstr &op) {
+            const auto d = shape(op.dest);
+            return d == shape(op.matrix) && shape(op.vector).cols == (op.by_col ? d.cols : d.rows);
+          },
+          [&](const EunInstr &op) { return shape(op.dest) == shape(op.src); },
+          [&](const FmaInstr &op) {
+            const auto d = shape(op.dest);
+            return d == shape(op.lhs) && d == shape(op.rhs) && d == shape(op.addend);
+          },
+          [&](const MaskInstr &op) { return shape(op.dest) == shape(op.src); },
+          [&](const ReduceInstr &op) {
+            if (op.src.domain == vec) return true;
+            const auto rows = shape(op.src).rows;
+            return shape(op.dest).cols == rows &&
+                   (op.op != ReduceOp::argmax || shape(op.value_dest).cols == rows);
+          },
+          [&](const MmaInstr &op) {
+            const auto a = shape(op.lhs);
+            const auto b = shape(op.rhs);
+            const Shape output{op.vector ? std::uint8_t{1} : a.rows, b.rows};
+            return a.cols == b.cols && (!op.vector || op.row < a.rows) &&
+                   (!op.accumulate || valid_matc(state, op.dest, output));
+          },
+          [&](const DrainInstr &op) {
+            const auto d = shape(op.dest);
+            return valid_matc(state, op.src, d) && shape(op.col_scale).cols == d.cols &&
+                   (op.dest.domain == vec || shape(op.row_scale).cols == d.rows);
+          },
+          [&](const QuantInstr &op) {
+            const auto d = shape(op.dest);
+            return d == shape(op.src) && shape(op.scale).cols == d.rows;
+          },
+          [](const FillInstr &) { return true; },
+          [](const MemInstr &) {
+            unreachable("memory validation uses the address space");
+            return false;
+          },
+      },
+      instr);
+}
 } // namespace tile_npu

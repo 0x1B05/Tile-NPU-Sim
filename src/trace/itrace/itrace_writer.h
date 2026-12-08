@@ -19,8 +19,7 @@ public:
 
   void flush() { out_.flush(); }
 
-  void operator()(std::uint64_t pc, std::uint32_t instr, const std::optional<DecodedInstr> &decoded,
-                  StepStatus status);
+  void operator()(const StepResult &result, const std::optional<DecodedInstr> &decoded);
 
 private:
   std::ofstream &out_;

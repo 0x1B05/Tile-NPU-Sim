@@ -1,39 +1,4 @@
-# NPU guest bindings: config field numbers, config type/dtype codes, scalar register
-# numbers, and instruction encoding macros. Shared by tests/guest and
-# apps/qwen3. Field layouts mirror src/decode/encoding.h; the CF_* numbers
-# follow the manual's field3 table. Correctness is pinned by the known-good
-# words in tests/simulator_test.cpp (0x0C002080 = vadd v0, v1, v2), which
-# stay as raw constants on purpose.
-
-# Config field numbers (field3 / field5).
-.equ CF_DTYPE,    0   # TC/AC/VC dtype; TM/AM/VM base_addr
-.equ CF_ROWS,     1   # TC/AC rows; TM/AM row_stride_bytes
-.equ CF_COLS,     2   # TC/AC cols
-.equ CF_LAYOUT,   3   # TC/AC layout
-.equ CF_LEN,      1   # VC len; VM stride_bytes
-.equ CF_BASE,     0
-.equ CF_RSTRIDE,  1
-.equ CF_STRIDE,   1
-.equ CF_FLAGS,    2   # TM/AM/VM
-.equ CF_TRANSFORM, 3  # TM only
-
-# Config type codes: sel3 = {sel2, CM}, CM = 0 compute / 1 memory.
-.equ SEL_TC, 0
-.equ SEL_AC, 2
-.equ SEL_VC, 4
-.equ SEL_TM, 1
-.equ SEL_AM, 3
-.equ SEL_VM, 5
-
-# DType codes.
-.equ DT_I8,  0
-.equ DT_U8,  1
-.equ DT_I32, 2
-.equ DT_U32, 3
-.equ DT_F32, 4
-
-# Scalar register numbers for NPU instruction operands (xS/xD fields take
-# numbers, not ABI names).
+# Tile-NPU ISA v1 encodings. NPU scalar operands take register numbers.
 .equ X_ZERO, 0
 .equ X_RA,   1
 .equ X_SP,   2
@@ -60,444 +25,274 @@
 .equ X_T5,   30
 .equ X_T6,   31
 
-# E_BIN: major4 = 0, reserved4 = 0, q = 00; sel3 = {dom2, BX}.
-#   [31:28] major4  [27:25] sel3  [24:21] funct4  [20:17] reserved4
-#   [16:12] src2    [11:7]  src1  [6:2]   dest    [1:0] q
-.macro E_BIN sel3, funct4, dest, src1, src2
-    .word ((\sel3 << 25) | (\funct4 << 21) | (\src2 << 12) | (\src1 << 7) | (\dest << 2))
-.endm
 
-# Vec32 elementwise forms (E_BIN, dom2 = 3).
-.macro VADD d5, a5, b5
-    E_BIN 6, 0, \d5, \a5, \b5
-.endm
-.macro VSUB d5, a5, b5
-    E_BIN 6, 1, \d5, \a5, \b5
+.equ LT,  0
+.equ RT,  1
+.equ ACC, 2
+.equ VEC, 3
+
+.macro NPU_R q, major, sel, op, d, a=0, b=0, aux=0
+    .word ((\major)<<28) | ((\sel)<<25) | ((\op)<<22) | ((\aux)<<17) | ((\b)<<12) | ((\a)<<7) | ((\d)<<2) | (\q)
 .endm
-.macro VMUL d5, a5, b5
-    E_BIN 6, 2, \d5, \a5, \b5
+.macro NPU_I q, major, sel, d, imm
+    .word ((\major)<<28) | ((\sel)<<26) | ((\imm)<<7) | ((\d)<<2) | (\q)
 .endm
-.macro VMAX d5, a5, b5
-    E_BIN 6, 5, \d5, \a5, \b5
+
+# Memory offsets are in bytes. Require exact scaling before encoding uimm10.
+.macro NPU_MEM dom, op, reg, base, offset, scale
+    .if (\offset) < 0 || (\offset) > 1023*(\scale) || ((\offset) % (\scale))
+    .error "unrepresentable NPU memory offset"
+    .endif
+    .word ((\dom)<<26) | ((\op)<<22) | (((\offset)/(\scale))<<12) | ((\base)<<7) | ((\reg)<<2) | 1
 .endm
-.macro VADDX d5, a5, xs
-    E_BIN 7, 0, \d5, \a5, \xs
+.macro LTLOAD reg, base, offset=0
+    NPU_MEM LT, 0, \reg, \base, \offset, 32
 .endm
-.macro VSUBX d5, a5, xs
-    E_BIN 7, 1, \d5, \a5, \xs
+.macro LTSTORE reg, base, offset=0
+    NPU_MEM LT, 1, \reg, \base, \offset, 32
 .endm
-.macro VMULX d5, a5, xs
-    E_BIN 7, 2, \d5, \a5, \xs
+.macro LTLOAD_GATHER reg, base, idx
+    NPU_R 1, 0, (2*LT), 2, \reg, \base, \idx
 .endm
-.macro VOR d5, a5, b5
-    E_BIN 6, 9, \d5, \a5, \b5
+.macro LTLOAD_T reg, base, offset=0
+    NPU_MEM LT, 4, \reg, \base, \offset, 32
 .endm
-.macro VXOR d5, a5, b5
-    E_BIN 6, 10, \d5, \a5, \b5
+.macro LTSTORE_T reg, base, offset=0
+    NPU_MEM LT, 5, \reg, \base, \offset, 32
 .endm
-.macro VAND d5, a5, b5
-    E_BIN 6, 8, \d5, \a5, \b5
+.macro RTLOAD reg, base, offset=0
+    NPU_MEM RT, 0, \reg, \base, \offset, 32
 .endm
-
-# M_BLK block and gather forms (R2 format), mirroring NpuR2 in
-# src/decode/encoding.h:
-#   [31:28] major4 = 0000  [27:26] dom2  [25] 0  [24:22] funct3
-#   [21:12] reserved(0)    [11:7] S5 (u32 gather index vS)  [6:2] D5  [1:0] q = 01
-# funct3 = {FORM, LS}: 000/001 = block load/store, 010 = gather load.
-# dom2: 0 = tile, 1 = acc, 3 = v (vec32); 2 is reserved.
-.macro M_BLK dom2, funct3, d5, s5
-    .word ((\dom2 << 26) | (\funct3 << 22) | (\s5 << 7) | (\d5 << 2) | 1)
+.macro RTLOAD_T reg, base, offset=0
+    NPU_MEM RT, 4, \reg, \base, \offset, 32
 .endm
-
-.macro TLOAD d5
-    M_BLK 0, 0, \d5, 0
+.macro ALOAD reg, base, offset=0
+    NPU_MEM ACC, 0, \reg, \base, \offset, 128
 .endm
-
-.macro TSTORE d5
-    M_BLK 0, 1, \d5, 0
+.macro ASTORE reg, base, offset=0
+    NPU_MEM ACC, 1, \reg, \base, \offset, 128
 .endm
-
-# tload.gather: rows indexed by non-negative u32 vS lane values.
-.macro TGATHER d5, vs
-    M_BLK 0, 2, \d5, \vs
+.macro VLOAD reg, base, offset=0
+    NPU_MEM VEC, 0, \reg, \base, \offset, 4
 .endm
-
-.macro VLOAD d5
-    M_BLK 3, 0, \d5, 0
+.macro VSTORE reg, base, offset=0
+    NPU_MEM VEC, 1, \reg, \base, \offset, 4
 .endm
-
-# I format (cfg.seti), mirroring NpuI in src/decode/encoding.h:
-#   [31:28] major4 (5 = compute group, 6 = memory group)  [27:26] sel2
-#   [25:23] field3  [22:7] imm16  [6:2] C5  [1:0] q = 10
-.macro CFG_SETI major4, sel2, field3, imm, c5
-    .word ((\major4 << 28) | (\sel2 << 26) | (\field3 << 23) | ((\imm & 0xffff) << 7) | (\c5 << 2) | 2)
+.macro VLOAD_GATHER reg, base, idx
+    NPU_R 1, 0, (2*VEC), 2, \reg, \base, \idx
 .endm
 
-# Type-coded cfg.seti: SEL_* already contains {sel2, CM}; the group bit is
-# the low bit of the type code.
-.macro CFG_SETI_T type, field, imm, c5
-    CFG_SETI (5 + (\type & 1)), (\type >> 1), \field, \imm, \c5
+# Shared shape/stride pools and their register bindings.
+.macro MC_SETI slot, row, col
+    NPU_I 2, 4, 0, \slot, ((\col)<<8 | (\row))
 .endm
-
-# R4 format (CFG_REG), mirroring NpuR4 in src/decode/encoding.h:
-#   [31:28] major4 = 7  [27:26] sel2  [25] CM  [24:22] funct3
-#   cfg.setx/get: [21:20] reserved2 [19:17] field3 [16:12] N5/reserved5
-#   cfg.copy/setw: [21:17] reserved5 [16:12] N5; cfg.getw: [21:12] reserved10
-#   [11:7] S5  [6:2] D5  [1:0] q = 10
-# funct3: 0 = setx (S5 = xS, D5 = C), 1 = copy (S5 = CS, D5 = CD),
-#         2 = get (S5 = C, D5 = xD)
-# N5 ([16:12]) is the last destination offset N; omitted N defaults to 0.
-.macro CFG_REG sel2, cm, funct3, field5, s5, d5, n=0
-    .word ((7 << 28) | (\sel2 << 26) | (\cm << 25) | (\funct3 << 22) | (\field5 << 17) | (\n << 12) | (\s5 << 7) | (\d5 << 2) | 2)
+.macro MC_SETX slot, a, b
+    NPU_R 2, 5, 0, 0, \slot, \a, \b
 .endm
-
-# Type-coded CFG_REG: type is the 3-bit sel3 value.
-.macro CFG_REG_T type, funct3, field5, s5, d5, n=0
-    .word ((7 << 28) | (\type << 25) | (\funct3 << 22) | (\field5 << 17) | (\n << 12) | (\s5 << 7) | (\d5 << 2) | 2)
+.macro VC_SETI slot, imm
+    NPU_I 2, 4, 1, \slot, \imm
 .endm
-
-# cfg.seti with a SEL_* type code; the group is implied by CM.
-.macro SETIM type, field, imm, c5
-    CFG_SETI_T \type, \field, \imm, \c5
+.macro VC_SETX slot, a
+    NPU_R 2, 5, 2, 0, \slot, \a
 .endm
-
-.macro SETIV type, field, imm, c5
-    CFG_SETI_T \type, \field, \imm, \c5
+.macro MD_SETI slot, imm
+    NPU_I 2, 4, 2, \slot, \imm
 .endm
-
-# cfg.setw C, xS[, N] (CFG_REG funct3 = 011): writes xS[31:0] as the config
-# word into C through C+N; N is the last destination offset in [16:12].
-# cfg.getw xD, C (funct3 = 100) reads one config word into xD.
-.macro SETW type, c5, xs, n=0
-    CFG_REG_T \type, 3, 0, \xs, \c5, \n
+.macro MD_SETX slot, a
+    NPU_R 2, 5, 4, 0, \slot, \a
 .endm
-
-.macro GETW type, xd, c5
-    CFG_REG_T \type, 4, 0, \c5, \xd
+.macro BIND_CFG domain, first, slot, n=0
+    NPU_R 2, 6, (2*(\domain)+0), 0, \first, \slot, \n
 .endm
-
-# Config words for cfg.setw (row-major, wrap): matrix rows[7:0] cols[15:8]
-# dtype[19:16]; vector len[7:0] dtype[11:8]. xd is an ABI register name.
-.macro LI_CWM xd, dtype, rows, cols
-    li      \xd, ((\dtype << 16) | (\cols << 8) | \rows)
+.macro BIND_MEM domain, first, slot, n=0
+    NPU_R 2, 6, (2*(\domain)+1), 0, \first, \slot, \n
 .endm
 
-.macro LI_CWV xd, dtype, len
-    li      \xd, ((\dtype << 8) | \len)
+# Acc elementwise, movement, reductions and drain.
+.macro AADD d, a, b
+    NPU_R 0, 0, 4, 0, \d, \a, \b
 .endm
-
-# cfg.setx: C[field] = x[xS] for C through C+N.
-.macro SETX type, field, c5, xs, n=0
-    CFG_REG_T \type, 0, \field, \xs, \c5, \n
+.macro AADDX d, a, b
+    NPU_R 0, 0, 5, 0, \d, \a, \b
 .endm
-
-# cfg.copy: broadcast config cs into configs cd through cd+N.
-.macro COPY type, cd, cs, n=0
-    CFG_REG_T \type, 1, 0, \cs, \cd, \n
+.macro ASUB d, a, b
+    NPU_R 0, 0, 4, 1, \d, \a, \b
 .endm
-
-.macro ASTORE d5
-    M_BLK 1, 1, \d5, 0
+.macro ASUBX d, a, b
+    NPU_R 0, 0, 5, 1, \d, \a, \b
 .endm
-
-# FILL_IMM (I format), mirroring NpuI in src/decode/encoding.h:
-#   [31:28] major4 = 1  [27:26] dom2  [25:23] funct3 = 000
-#   [22:7] imm16  [6:2] D5  [1:0] q = 01
-.macro FILL_IMM dom2, d5, imm
-    .word ((1 << 28) | (\dom2 << 26) | ((\imm & 0xffff) << 7) | (\d5 << 2) | 1)
+.macro AMUL d, a, b
+    NPU_R 0, 0, 4, 2, \d, \a, \b
 .endm
-
-# REG_MOVE R2 forms, mirroring NpuR2 in src/decode/encoding.h:
-#   [31:28] major4 = 2  [27:26] dom2  [25] 0  [24:22] funct3
-#   [21:12] reserved(0)  [11:7] S5  [6:2] D5  [1:0] q = 01
-# funct3: 1 = fillx (S5 = xS), 2 = copy (S5 = same-domain source).
-.macro REG_MOVE dom2, funct3, d5, s5
-    .word ((2 << 28) | (\dom2 << 26) | (\funct3 << 22) | (\s5 << 7) | (\d5 << 2) | 1)
+.macro AMULX d, a, b
+    NPU_R 0, 0, 5, 2, \d, \a, \b
 .endm
-
-.macro TFILL d5, imm
-    FILL_IMM 0, \d5, \imm
+.macro AMIN d, a, b
+    NPU_R 0, 0, 4, 3, \d, \a, \b
 .endm
-
-.macro TFILLX d5, xs
-    REG_MOVE 0, 1, \d5, \xs
+.macro AMINX d, a, b
+    NPU_R 0, 0, 5, 3, \d, \a, \b
 .endm
-
-.macro TCOPY d5, s5
-    REG_MOVE 0, 2, \d5, \s5
+.macro AMAX d, a, b
+    NPU_R 0, 0, 4, 4, \d, \a, \b
 .endm
-
-.macro AFILLX d5, xs
-    REG_MOVE 1, 1, \d5, \xs
+.macro AMAXX d, a, b
+    NPU_R 0, 0, 5, 4, \d, \a, \b
 .endm
-
-# Vec32 fill forms.
-.macro VFILL d5, imm
-    FILL_IMM 3, \d5, \imm
+.macro AABS d, s
+    NPU_R 0, 2, 4, 0, \d, \s
 .endm
-.macro VFILLX d5, xs
-    REG_MOVE 3, 1, \d5, \xs
+.macro ANEG d, s
+    NPU_R 0, 2, 4, 1, \d, \s
 .endm
-
-.macro ALOAD d5
-    M_BLK 1, 0, \d5, 0
+.macro AEXP2 d, s
+    NPU_R 0, 2, 4, 2, \d, \s
 .endm
-
-.macro VSTORE d5
-    M_BLK 3, 1, \d5, 0
+.macro ARCP d, s
+    NPU_R 0, 2, 4, 3, \d, \s
 .endm
-
-# ROW_LANE_MOVE (R4), mirroring NpuR4 in src/decode/encoding.h:
-#   [31:28] major4 = 3  [27:26] reserved(0)  [25] IS  [24:22] funct3
-#   [21:17] reserved(0)  [16:12] index5  [11:7] S5  [6:2] D5  [1:0] q = 01
-# funct3: 000 ainsert.row, 001 aextract.row, 010 reserved,
-#         011 vinsert, 100 vbroadcast.
-# IS = 0: index5 is an immediate index; IS = 1: index5 names xS.
-.macro ROW_MOVE is, funct3, index5, s5, d5
-    .word ((3 << 28) | (\is << 25) | (\funct3 << 22) | (\index5 << 12) | (\s5 << 7) | (\d5 << 2) | 1)
+.macro ARSQRT d, s
+    NPU_R 0, 2, 4, 4, \d, \s
 .endm
-
-.macro AINSROW d5, idx, s5
-    ROW_MOVE 0, 0, \idx, \s5, \d5
+.macro AFMADD d, a, b, c
+    NPU_R 0, 3, 4, 0, \d, \a, \b, \c
 .endm
-
-.macro AEXROW d5, s5, idx
-    ROW_MOVE 0, 1, \idx, \s5, \d5
+.macro AFILL d, bf16
+    NPU_I 1, 1, 2, \d, \bf16
 .endm
-
-.macro VINSERT d5, idx, xs
-    ROW_MOVE 0, 3, \idx, \xs, \d5
+.macro AFILLX d, x
+    NPU_R 1, 2, 4, 0, \d, \x
 .endm
-
-.macro VBROADCAST d5, s5, idx
-    ROW_MOVE 0, 4, \idx, \s5, \d5
+.macro ACOPY d, s
+    NPU_R 1, 2, 4, 1, \d, \s
 .endm
-
-# E_UNARY (R2), mirroring NpuR2 in src/decode/encoding.h:
-#   [31:28] major4 = 1  [27:26] dom2  [25] 0  [24:22] funct3
-#   [21:12] reserved(0)  [11:7] S5  [6:2] D5  [1:0] q = 00
-# funct3: 0 not, 1 abs, 2 neg, 3 exp2.approx, 4 rcp.approx, 5 rsqrt.approx,
-#         6/7 reserved.
-.macro E_UNARY dom2, funct3, d5, s5
-    .word ((1 << 28) | (\dom2 << 26) | (\funct3 << 22) | (\s5 << 7) | (\d5 << 2))
+.macro AREDUCE op, d, s
+    NPU_R 0, 5, 4, \op, \d, \s
 .endm
-
-.macro AABS d5, s5
-    E_UNARY 1, 1, \d5, \s5
+.macro AREDUCE_ARGMAX idx, val, s
+    NPU_R 0, 5, 4, 3, \idx, \s, \val
 .endm
-
-.macro ANEG d5, s5
-    E_UNARY 1, 2, \d5, \s5
+.macro AMASK_TAIL d, s, x, fill
+    NPU_R 0, 4, 4, 0, \d, \s, \x, \fill
 .endm
-
-.macro VEXP2 d5, s5
-    E_UNARY 3, 3, \d5, \s5
+.macro ADRAIN d, c, row, col, add=0
+    NPU_R 2, 1, 4, \add, \d, \row, \col, \c
 .endm
 
-.macro VRCP d5, s5
-    E_UNARY 3, 4, \d5, \s5
+# Vec elementwise, movement, reductions and drain.
+.macro VADD d, a, b
+    NPU_R 0, 0, 6, 0, \d, \a, \b
 .endm
-
-.macro VRSQRT d5, s5
-    E_UNARY 3, 5, \d5, \s5
+.macro VADDX d, a, b
+    NPU_R 0, 0, 7, 0, \d, \a, \b
 .endm
-
-.macro VABS d5, s5
-    E_UNARY 3, 1, \d5, \s5
+.macro VSUB d, a, b
+    NPU_R 0, 0, 6, 1, \d, \a, \b
 .endm
-
-.macro VNOT d5, s5
-    E_UNARY 3, 0, \d5, \s5
+.macro VSUBX d, a, b
+    NPU_R 0, 0, 7, 1, \d, \a, \b
 .endm
-
-# E_CMP (R4), mirroring NpuR4 in src/decode/encoding.h:
-#   [31:28] major4 = 2  [27:26] dom2  [25] BX  [24:22] funct3 (cond)
-#   [21:17] reserved(0)  [16:12] B5/xS  [11:7] A5  [6:2] M5  [1:0] q = 00
-# funct3: 0 eq, 1 ne (int), 2 lt, 3 ge (int), 4 le (f32), 5 unord (f32).
-.macro E_CMP dom2, bx, funct3, m5, a5, b5
-    .word ((2 << 28) | (\dom2 << 26) | (\bx << 25) | (\funct3 << 22) | (\b5 << 12) | (\a5 << 7) | (\m5 << 2))
+.macro VMUL d, a, b
+    NPU_R 0, 0, 6, 2, \d, \a, \b
 .endm
-
-.macro VCMPLT m5, a5, b5
-    E_CMP 3, 0, 2, \m5, \a5, \b5
+.macro VMULX d, a, b
+    NPU_R 0, 0, 7, 2, \d, \a, \b
 .endm
-
-.macro VCMPGE m5, a5, b5
-    E_CMP 3, 0, 3, \m5, \a5, \b5
+.macro VMIN d, a, b
+    NPU_R 0, 0, 6, 3, \d, \a, \b
 .endm
-
-.macro VCMPXEQ m5, a5, xs
-    E_CMP 3, 1, 0, \m5, \a5, \xs
+.macro VMINX d, a, b
+    NPU_R 0, 0, 7, 3, \d, \a, \b
 .endm
-
-.macro VCMPUNORD m5, a5, b5
-    E_CMP 3, 0, 5, \m5, \a5, \b5
+.macro VMAX d, a, b
+    NPU_R 0, 0, 6, 4, \d, \a, \b
 .endm
-
-.macro VCMPLE m5, a5, b5
-    E_CMP 3, 0, 4, \m5, \a5, \b5
+.macro VMAXX d, a, b
+    NPU_R 0, 0, 7, 4, \d, \a, \b
 .endm
-
-# E_BCAST (R3), mirroring NpuR3 in src/decode/encoding.h:
-#   [31:28] major4 = 5  [27:26] reserved(0)  [25] DIR  [24:21] funct4
-#   [20:17] reserved(0)  [16:12] S5  [11:7] A5  [6:2] D5  [1:0] q = 00
-# DIR: 0 = byrow, 1 = bycol.
-.macro E_BCAST dir, funct4, d5, a5, s5
-    .word ((5 << 28) | (\dir << 25) | (\funct4 << 21) | (\s5 << 12) | (\a5 << 7) | (\d5 << 2))
+.macro VABS d, s
+    NPU_R 0, 2, 6, 0, \d, \s
 .endm
-
-.macro AADDV_BYROW d5, a5, s5
-    E_BCAST 0, 0, \d5, \a5, \s5
+.macro VNEG d, s
+    NPU_R 0, 2, 6, 1, \d, \s
 .endm
-
-.macro AMULV_BYCOL d5, a5, s5
-    E_BCAST 1, 2, \d5, \a5, \s5
+.macro VEXP2 d, s
+    NPU_R 0, 2, 6, 2, \d, \s
 .endm
-
-.macro AMULV_BYROW d5, a5, s5
-    E_BCAST 0, 2, \d5, \a5, \s5
+.macro VRCP d, s
+    NPU_R 0, 2, 6, 3, \d, \s
 .endm
-
-# E_R4 (R4), mirroring NpuR4 in src/decode/encoding.h:
-#   [31:28] major4 = 3  [27:26] dom2  [25] 0  [24:22] funct3
-#   [21:17] M5/C5 (mask M / addend C)  [16:12] B5  [11:7] A5  [6:2] D5
-#   [1:0] q = 00
-# funct3: 0 select, 1 fmadd; both Acc/Vec32 only.
-.macro E_R4 dom2, funct3, m5_c5, d5, a5, b5
-    .word ((3 << 28) | (\dom2 << 26) | (\funct3 << 22) | (\m5_c5 << 17) | (\b5 << 12) | (\a5 << 7) | (\d5 << 2))
+.macro VRSQRT d, s
+    NPU_R 0, 2, 6, 4, \d, \s
 .endm
-
-# select on the Vec32 domain: asm operand order D, M, A, B.
-.macro VSELECT d5, m5, a5, b5
-    E_R4 3, 0, \m5, \d5, \a5, \b5
+.macro VFMADD d, a, b, c
+    NPU_R 0, 3, 6, 0, \d, \a, \b, \c
 .endm
-
-# fmadd: asm operand order D, A, B, C; M5/C5 carries C.
-.macro VFMADD d5, a5, b5, c5
-    E_R4 3, 1, \c5, \d5, \a5, \b5
+.macro VFILL d, bf16
+    NPU_I 1, 1, 3, \d, \bf16
 .endm
-
-# E_MASK (R4), mirroring NpuR4 in src/decode/encoding.h:
-#   [31:28] major4 = 4  [27:26] dom2  [25] FS  [24:22] funct3
-#   [21:17] xBound  [16:12] fill5 / xFill  [11:7] S5
-#   [6:2] D5  [1:0] q = 00
-# funct3: 0 tail, 1 tril, 2 triu (tril/triu Acc-only). FS = 0: [16:12] is a fill5
-# code; FS = 1: [16:12] names the xFill Scalar register.
-.macro E_MASK dom2, fs, funct3, xb5, fill5, a5, d5
-    .word ((4 << 28) | (\dom2 << 26) | (\fs << 25) | (\funct3 << 22) | (\xb5 << 17) | (\fill5 << 12) | (\a5 << 7) | (\d5 << 2))
+.macro VFILLX d, x
+    NPU_R 1, 2, 6, 0, \d, \x
 .endm
-
-# amask.tril: asm operand order D, S, xDelta, fill5.
-.macro AMASK_TRIL d5, s5, xd, fill5
-    E_MASK 1, 0, 1, \xd, \fill5, \s5, \d5
+.macro VCOPY d, s
+    NPU_R 1, 2, 6, 1, \d, \s
 .endm
-
-# vector tail: asm operand order D, S, xLen, fill5.
-.macro VMASK_TAIL d5, s5, xl, fill5
-    E_MASK 3, 0, 0, \xl, \fill5, \s5, \d5
+.macro VREDUCE op, d, s
+    NPU_R 0, 5, 6, \op, \d, \s
 .endm
-
-# AREDUCE (R2), mirroring NpuR2 in src/decode/encoding.h:
-#   [31:28] major4 = 1  [27:25] reserved(0)  [24:22] funct3
-#   [21:12] reserved(0)  [11:7] S5 (aS)  [6:2] D5 (vD)  [1:0] q = 10
-# funct3: 0 sum, 1 max, 2 min, 3 sumsq, 5 absmax; 4 argmax uses R4 below.
-.macro AREDUCE funct3, vd, as
-    .word ((1 << 28) | (\funct3 << 22) | (\as << 7) | (\vd << 2) | 2)
+.macro VREDUCE_ARGMAX idx, val, s
+    NPU_R 0, 5, 6, 3, \idx, \s, \val
 .endm
-
-# areduce.rows.argmax (R4 two-destination variant): vVal5 in the src2 slot,
-# reserved3/reserved5 = 0, D5 = vIdx.
-.macro AREDUCE_ARGMAX vidx, vval, as
-    .word ((1 << 28) | (4 << 22) | (\vval << 12) | (\as << 7) | (\vidx << 2) | 2)
+.macro VMASK_TAIL d, s, x, fill
+    NPU_R 0, 4, 6, 0, \d, \s, \x, \fill
 .endm
-
-# VREDUCE (R2): major4 = 2, D5 = vD, S5 = vS; same layout as AREDUCE.
-.macro VREDUCE funct3, vd, vs
-    .word ((2 << 28) | (\funct3 << 22) | (\vs << 7) | (\vd << 2) | 2)
+.macro VDRAIN d, c, row, col, add=0
+    NPU_R 2, 1, 6, \add, \d, \row, \col, \c
 .endm
-
-# vreduce.argmax (R4 two-destination variant): vVal5 in the src2 slot,
-# reserved3/reserved5 = 0, D5 = vIdx.
-.macro VREDUCE_ARGMAX vidx, vval, vs
-    .word ((2 << 28) | (4 << 22) | (\vval << 12) | (\vs << 7) | (\vidx << 2) | 2)
+.macro AMASK_TRIL d, s, x, fill
+    NPU_R 0, 4, 4, 1, \d, \s, \x, \fill
 .endm
-
-# QNT (R4), major4 = 0100, q = 10:
-#   [27:25] qf3  [24:22] FORM/QD  [21:17] vCol5  [16:12] vRow5
-#   [11:7] S5  [6:2] D5
-# qf3 = 000: q8s32.
-# funct3: 000 aquant, 001 tdequant, 011 adequant, 101 vdequant.
-.macro QNT qf3, funct3, d5, s5, vcol, vrow
-    .word ((4 << 28) | ((\qf3 & 7) << 25) | ((\funct3 & 7) << 22) | ((\vcol & 31) << 17) | ((\vrow & 31) << 12) | (\s5 << 7) | (\d5 << 2) | 2)
+.macro ABCAST op, bycol, d, a, v
+    NPU_R 0, 1, \bycol, \op, \d, \a, \v
 .endm
-
-# aquant.rows.q8s32: asm operand order tD, aS, vScale.
-.macro AQUANTX d5, as, vscale
-    QNT 0, 0, \d5, \as, 0, \vscale
+.macro AINSERT_ROW d, s, index, is_reg=0
+    NPU_R 1, 3, \is_reg, 0, \d, \s, \index
 .endm
-
-# tdequant.rows.f32: asm operand order aD, tS, vScale.
-.macro TDEQUANT d5, s5, vscale
-    QNT 0, 1, \d5, \s5, 0, \vscale
+.macro AEXTRACT_ROW d, s, index, is_reg=0
+    NPU_R 1, 3, \is_reg, 1, \d, \s, \index
 .endm
-
-# adequant: asm operand order aD, aS, vCol, vRow.
-.macro ADEQUANT d5, s5, vcol, vrow
-    QNT 0, 3, \d5, \s5, \vcol, \vrow
+.macro VINSERT d, s, index, is_reg=0
+    NPU_R 1, 3, \is_reg, 2, \d, \s, \index
 .endm
-
-# vdequant: asm operand order vD, vS, vCol, vRow.
-.macro VDEQUANT d5, s5, vcol, vrow
-    QNT 0, 5, \d5, \s5, \vcol, \vrow
+.macro VBROADCAST d, s, index, is_reg=0
+    NPU_R 1, 3, \is_reg, 3, \d, \s, \index
 .endm
 
-# MMA (R4), mirroring NpuR4 in src/decode/encoding.h:
-#   [31:28] major4 = 0000  [27:25] reserved3  [24:22] funct3
-#   [21:17] row5  [16:12] B5 (tB)  [11:7] A5 (tA)  [6:2] D5 (aD/vD)
-#   [1:0] q = 10
-# row5 selects the vmma.nt Tile A row and must be 0 for mma.
-# funct3: 000 mma.nt.zero, 001 mma.nt.acc, 010 vmma.nt.zero, 011 vmma.nt.acc,
-#         100..111 reserved.
-.macro MMA funct3, d5, a5, b5, row=0
-    .word ((\row << 17) | (\funct3 << 22) | (\b5 << 12) | (\a5 << 7) | (\d5 << 2) | 2)
+# Matrix products and row quantization.
+.macro MMA_NT_ZERO c, lt, rt
+    NPU_R 2, 0, 0, 0, \c, \lt, \rt
 .endm
-
-.macro MMA_NT_ZERO d5, a5, b5
-    MMA 0, \d5, \a5, \b5
+.macro MMA_NT_ACC c, lt, rt
+    NPU_R 2, 0, 0, 1, \c, \lt, \rt
 .endm
-
-.macro MMA_NT_ACC d5, a5, b5
-    MMA 1, \d5, \a5, \b5
+.macro VMMA_NT_ZERO c, lt, rt, row
+    NPU_R 2, 0, 0, 2, \c, \lt, \rt, \row
 .endm
-
-# vmma.nt.zero: asm operand order vD, tA[row], tB.
-.macro VMMA_NT_ZERO d5, a5, row, b5
-    MMA 2, \d5, \a5, \b5, \row
+.macro VMMA_NT_ACC c, lt, rt, row
+    NPU_R 2, 0, 0, 3, \c, \lt, \rt, \row
 .endm
-
-.macro VMMA_NT_ACC d5, a5, row, b5
-    MMA 3, \d5, \a5, \b5, \row
+.macro AQUANT d, s, scale
+    NPU_R 2, 2, 0, 0, \d, \s, \scale
 .endm
-
-# SYS (Z format):
-#   [31:28] major4 = 1000  [27:25] funct3  [24:2] reserved23  [1:0] q = 10
-# funct3: 000 fence.mem, 001 fence.sa, 010 fence.all, 011 kernel.end.
-.macro SYS funct3
-    .word ((8 << 28) | (\funct3 << 25) | 2)
+.macro LTDEQUANT d, s, scale
+    NPU_R 2, 2, 0, 1, \d, \s, \scale
 .endm
-
 .macro FENCE_MEM
-    SYS 0
+    NPU_R 2, 7, 0, 0, 0
 .endm
-
-.macro FENCE_SA
-    SYS 1
-.endm
-
 .macro FENCE_ALL
-    SYS 2
+    NPU_R 2, 7, 0, 1, 0
 .endm
-
 .macro KERNEL_END
-    SYS 3
+    NPU_R 2, 7, 0, 2, 0
 .endm

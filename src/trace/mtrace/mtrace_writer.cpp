@@ -22,46 +22,6 @@ constexpr std::uint8_t EVENT_HAS_MACS = 1u << 2;
 
 using Buffer = std::vector<std::uint8_t>;
 
-std::uint8_t endpoint_kind_code(TraceEndpointKind kind) {
-  switch (kind) {
-  case TraceEndpointKind::memory: return 0;
-  case TraceEndpointKind::tile: return 1;
-  case TraceEndpointKind::acc: return 2;
-  case TraceEndpointKind::vec32: return 3;
-  case TraceEndpointKind::immediate: return 4;
-  }
-  return 4;
-}
-
-std::uint8_t memory_kind_code(TraceMemoryKind kind) {
-  switch (kind) {
-  case TraceMemoryKind::none: return 0;
-  case TraceMemoryKind::linear: return 1;
-  case TraceMemoryKind::block: return 2;
-  }
-  return 0;
-}
-
-std::uint8_t descriptor_kind_code(TraceDescriptorKind kind) {
-  switch (kind) {
-  case TraceDescriptorKind::none: return 0;
-  case TraceDescriptorKind::tm: return 1;
-  case TraceDescriptorKind::am: return 2;
-  case TraceDescriptorKind::vm: return 3;
-  }
-  return 0;
-}
-
-std::uint8_t region_code(TraceRegion region) {
-  switch (region) {
-  case TraceRegion::ram: return 0;
-  case TraceRegion::serial: return 1;
-  case TraceRegion::mmio: return 2;
-  case TraceRegion::unknown: return 3;
-  }
-  return 3;
-}
-
 void append_u8(Buffer &out, std::uint8_t value) { out.push_back(value); }
 
 void append_varint(Buffer &out, std::uint64_t value) {
@@ -98,7 +58,7 @@ void write_u32(std::ostream &out, std::uint32_t value) {
 }
 
 std::int64_t delta(std::uint64_t current, std::uint64_t previous) {
-  return static_cast<std::int64_t>(current) - static_cast<std::int64_t>(previous);
+  return static_cast<std::int64_t>(current - previous);
 }
 
 } // namespace
@@ -114,7 +74,7 @@ void BinaryMtraceWriter::write_header() {
   if (header_written_) return;
   static constexpr std::uint8_t magic[4] = {'M', 'T', 'R', 'B'};
   out_.write(reinterpret_cast<const char *>(magic), 4);
-  write_u16(out_, 2);  // format version
+  write_u16(out_, 3);  // format version
   write_u16(out_, 1);  // flags: little-endian
   write_u32(out_, 16); // header size
   write_u32(out_, 0);  // reserved
@@ -162,7 +122,7 @@ std::uint32_t BinaryMtraceWriter::part_id(std::string_view part) {
 }
 
 void BinaryMtraceWriter::write_endpoint(Buffer &payload, const TraceEndpoint &endpoint) {
-  const auto kind = static_cast<std::uint8_t>(endpoint_kind_code(endpoint.kind) & 0x7u);
+  const auto kind = static_cast<std::uint8_t>(static_cast<std::uint8_t>(endpoint.kind) & 0x7u);
   const auto index = static_cast<std::uint8_t>(endpoint.index & 0x1fu);
   append_u8(payload, static_cast<std::uint8_t>(kind | (index << 3)));
   append_varint(payload, endpoint.bytes);
@@ -176,9 +136,11 @@ void BinaryMtraceWriter::write_endpoint(Buffer &payload, const TraceEndpoint &en
 }
 
 void BinaryMtraceWriter::write_memory(Buffer &payload, const TraceMemory &memory) {
-  std::uint8_t flags = static_cast<std::uint8_t>(memory_kind_code(memory.kind) & 0x3u);
-  flags = static_cast<std::uint8_t>(flags | ((region_code(memory.region) & 0x3u) << 2));
-  flags = static_cast<std::uint8_t>(flags | ((descriptor_kind_code(memory.desc_kind) & 0x3u) << 4));
+  std::uint8_t flags = static_cast<std::uint8_t>(static_cast<std::uint8_t>(memory.kind) & 0x3u);
+  flags =
+      static_cast<std::uint8_t>(flags | ((static_cast<std::uint8_t>(memory.region) & 0x3u) << 2));
+  flags = static_cast<std::uint8_t>(flags |
+                                    ((static_cast<std::uint8_t>(memory.desc_kind) & 0x3u) << 4));
   if (memory.col_order) flags = static_cast<std::uint8_t>(flags | 0x40u);
   append_u8(payload, flags);
   append_u8(payload, static_cast<std::uint8_t>(memory.desc_index & 0x1fu));

@@ -87,12 +87,12 @@ ExecuteResult execute_rv64m(const DecodedScalarInstr &instr, ScalarState &scalar
   case ScalarOp::remw:   result = sign_extend_word(remainder_signed_word(lhs_word, rhs_word)); break;
   case ScalarOp::remuw:  result = sign_extend_word(rhs_word == 0 ? lhs_word : lhs_word % rhs_word); break;
 
-  default: return {.status = StepStatus::execution_not_implemented};
+  default: return {.error = ErrorFlag::illegal_inst};
   }
   // clang-format on
 
   scalar.write_x(r.dest, result);
-  return {.status = StepStatus::retired};
+  return {};
 }
 
 } // namespace tile_npu

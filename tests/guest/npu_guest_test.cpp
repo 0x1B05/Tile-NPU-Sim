@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
-#include <initializer_list>
 #include <iterator>
 #include <source_location>
 #include <string>
@@ -14,7 +13,6 @@
 #include <vector>
 
 #include "guest/guest_image.h"
-#include "monitor/monitor.h"
 #include "utils/endian.h"
 
 using namespace tile_npu::test;
@@ -58,125 +56,104 @@ tile_npu::StepResult run_until_stop(tile_npu::Simulator &sim, tile_npu::Ram &mem
                        std::source_location::current());
 }
 
-// Runs a self-checking guest image until it stops, then asserts the runner
-// conventions: the expected stop status (ebreak; kernel.end for sys.S) and
-// a0 == 0.
-void check_guest_image(std::string_view name, std::uint64_t memory_size,
-                       tile_npu::StepStatus stop = tile_npu::StepStatus::breakpoint) {
-  tile_npu::Ram memory{IMAGE_BASE, memory_size};
+tile_npu::State run_guest(std::string_view name) {
+  tile_npu::Ram memory{IMAGE_BASE, 4096};
   tile_npu::Simulator sim(memory);
   load_image(memory, name);
   sim.reset(IMAGE_BASE);
   const auto result = run_until_stop(sim, memory);
-  check(result.status == stop, std::string(name) + " image stops (status=" +
-                                   std::string(tile_npu::monitor::status_name(result.status)) +
-                                   ")");
-  check_eq(hex(sim.state().scalar.read_x(tile_npu::monitor::EXIT_CODE_REG)), hex(0x0u),
-           std::string(name) + " image reports success via a0");
+  check(result.status == tile_npu::StepStatus::done,
+        std::string(name) + " stopped at " + to_hex(result.pc) + " with " +
+            std::string(tile_npu::result_name(result)));
+  check_eq(sim.state().host.status, tile_npu::RunStatus::done, "guest reached DONE");
+  return sim.state();
 }
-
 } // namespace
 
-
-TEST_CASE(npu_guest_mem) {
-  // tests/guest/npu/mem.S self-configures descriptors and configs, then
-  // exercises block/transposed/row/gather accesses (u32 gather indices)
-  // with store-back checks and a descriptor auto-increment readback. It
-  // reaches ebreak with a0 = 0 on success; a failing check reports its stage
-  // number in a0.
-  check_guest_image("mem", 1024);
+TEST_CASE(npu_guest_cfg) {
+  const auto s = run_guest("cfg");
+  check_eq(s.mc[7].max_col, 2u, "s.mc[7].max_col");
+  check_eq(s.md[7].stride_bytes, 65536u, "s.md[7].stride_bytes");
+  check_eq(s.lt[30].binding.cfg_id, 7u, "s.lt[30].binding.cfg_id");
+  check_eq(s.lt[31].binding.cfg_id, 7u, "s.lt[31].binding.cfg_id");
+  check_eq(s.rt[31].binding.md_id, 7u, "s.rt[31].binding.md_id");
+  check_eq(s.a[15].binding.cfg_id, 7u, "s.a[15].binding.cfg_id");
+  check_eq(s.v[31].binding.cfg_id, 7u, "s.v[31].binding.cfg_id");
+  check_eq(s.mc[0].max_row, 31u, "s.mc[0].max_row");
 }
 
 TEST_CASE(npu_guest_init) {
-  // tests/guest/npu/init.S self-configures configs and descriptors, then
-  // exercises fill/fillx/copy with store-back checks. It reaches
-  // ebreak with a0 = 0 on success; a failing check reports its stage in a0.
-  check_guest_image("init", 1024);
+  const auto s = run_guest("init");
+  check_eq(s.v[31].data[2], 0x7f810000u, "s.v[31].data[2]");
+  check_eq(s.v[31].data[3], 0u, "s.v[31].data[3]");
+  check_eq(s.a[0].data[1023], UINT32_MAX, "s.a[0].data[1023]");
 }
 
 TEST_CASE(npu_guest_rowlane) {
-  // tests/guest/npu/rowlane.S exercises Acc <-> Vec32 row insert/extract and
-  // lane insert/broadcast with store-back checks. At ebreak, a0 = 0 means
-  // success and a nonzero a0 identifies the failing stage.
-  check_guest_image("rowlane", 1024);
-}
-
-TEST_CASE(npu_guest_eun) {
-  // tests/guest/npu/eun.S self-configures configs and descriptors, then
-  // exercises the E_UNARY family (not/abs/neg/exp2/rcp/rsqrt) with
-  // store-back checks against expected values in .data. It reaches ebreak
-  // with a0 = 0 on success; a failing check reports its stage in a0.
-  check_guest_image("eun", 1024);
-}
-
-TEST_CASE(npu_guest_ecmp) {
-  // tests/guest/npu/ecmp.S self-configures configs and descriptors, then
-  // exercises register/scalar comparisons on Vec32 (i32 and f32), storing the
-  // u32 masks back and checking them against expected arrays. It reaches
-  // ebreak with a0 = 0 on success; a failing check reports its stage in a0.
-  check_guest_image("ecmp", 1024);
+  const auto s = run_guest("rowlane");
+  check_eq(s.a[1].data[3 * 32], 0x12345678u, "s.a[1].data[3*32]");
+  check_eq(s.v[2].data[31], 0x12345678u, "s.v[2].data[31]");
 }
 
 TEST_CASE(npu_guest_ebcast) {
-  // tests/guest/npu/ebcast.S self-configures configs and descriptors, then
-  // exercises an Acc byrow broadcast add (i32) and an Acc bycol broadcast mul
-  // (i32) with store-back checks. It reaches ebreak with a0 = 0 on success; a
-  // failing check reports its stage in a0.
-  check_guest_image("ebcast", 1024);
-}
-
-TEST_CASE(npu_guest_er4) {
-  // tests/guest/npu/er4.S self-configures configs and descriptors, then
-  // exercises a Vec32 select (u32 mask) and a Vec32 fmadd (f32, single
-  // rounding) with store-back checks. It reaches ebreak with a0 = 0 on
-  // success; a failing check reports its stage in a0.
-  check_guest_image("er4", 1024);
+  const auto s = run_guest("ebcast");
+  check_eq(s.a[1].data[99], 0x40a00000u, "s.a[1].data[99]");
+  check_eq(s.a[2].data[99], 0x41700000u, "s.a[2].data[99]");
 }
 
 TEST_CASE(npu_guest_emask) {
-  // tests/guest/npu/emask.S self-configures configs and descriptors, then
-  // exercises an Acc tril mask (i32, xDelta = 0, fill5 = -1) and a Vec32
-  // tail mask (i32, xLen = 3, fill5 = +1) with store-back checks. It reaches
-  // ebreak with a0 = 0 on success; a failing check reports its stage in a0.
-  check_guest_image("emask", 1024);
+  const auto s = run_guest("emask");
+  check_eq(s.a[1].data[0], 0xff800000u, "s.a[1].data[0]");
+  check_eq(s.a[1].data[32], 0x40000000u, "s.a[1].data[32]");
+  check_eq(s.v[0].data[0], 0x3f800000u, "s.v[0].data[0]");
+  check_eq(s.v[0].data[1], 0x7f800000u, "s.v[0].data[1]");
+}
+
+TEST_CASE(npu_guest_er4) {
+  const auto s = run_guest("er4");
+  check_eq(s.v[2].data[31], 0x41000000u, "s.v[2].data[31]");
+}
+
+TEST_CASE(npu_guest_eun) {
+  const auto s = run_guest("eun");
+  check_eq(s.v[1].data[0], 0x3f000000u, "s.v[1].data[0]");
+  check_eq(s.v[2].data[0], 0x3e800000u, "s.v[2].data[0]");
+  check_eq(s.v[3].data[0], 0x41800000u, "s.v[3].data[0]");
 }
 
 TEST_CASE(npu_guest_reduce) {
-  // tests/guest/npu/reduce.S self-configures configs and descriptors, then
-  // exercises areduce.rows.sum/argmax and vreduce.argmax cases (NaN candidates
-  // are ignored; all-NaN falls back to index 0 / NaN value) with store-back
-  // and in-register checks. It reaches ebreak with a0 = 0 on success; a
-  // failing check reports its stage in a0.
-  check_guest_image("reduce", 1024);
+  const auto s = run_guest("reduce");
+  check_eq(s.v[1].data[31], 31u, "s.v[1].data[31]");
+  check_eq(s.v[2].data[31], 0x40000000u, "s.v[2].data[31]");
+  check_eq(s.v[3].data[31], 0xc2000000u, "s.v[3].data[31]");
+  check_eq(s.v[4].data[31], 0xbf800000u, "s.v[4].data[31]");
+  check_eq(s.v[5].data[31], 0x42000000u, "s.v[5].data[31]");
+  check_eq(s.v[6].data[31], 0x3f800000u, "s.v[6].data[31]");
 }
 
-TEST_CASE(npu_guest_qnt) {
-  // tests/guest/npu/qnt.S self-configures configs and descriptors, then
-  // exercises an aquant with distinct source/scale registers,
-  // a tdequant that consumes its output, and a saturation check. Store-back
-  // checks reach ebreak with a0 = 0 on success; a failing check reports its
-  // stage in a0.
-  check_guest_image("qnt", 1024);
+TEST_CASE(npu_guest_mem) {
+  const auto s = run_guest("mem");
+  check_eq(s.rt[31].data[1], 5u, "s.rt[31].data[1]");
+  check_eq(s.lt[31].data[0], 5u, "s.lt[31].data[0]");
+  check_eq(s.scalar.read_x(11), 0x08070605u, "s.scalar.read_x(11)");
+  check_eq(s.scalar.read_x(12), 1u, "s.scalar.read_x(12)");
 }
 
 TEST_CASE(npu_guest_mma) {
-  // tests/guest/npu/mma.S self-configures configs and descriptors, loads its
-  // operands, then exercises mma.nt.zero and mma.nt.acc on an N x K right Tile
-  // (accumulating onto the first product), followed by vmma.nt.zero and
-  // vmma.nt.acc reading A from a Tile row, with store-back checks. It reaches
-  // ebreak with a0 = 0 on success; a failing check reports its stage in a0.
-  check_guest_image("mma", 1024);
+  const auto s = run_guest("mma");
+  check_eq(s.c[3].data[0], 16u, "s.c[3].data[0]");
+  check_eq(s.v[2].data[0], 0x41800000u, "s.v[2].data[0]");
+  check_eq(s.a[0].data[0], 0x42000000u, "s.a[0].data[0]");
+}
+
+TEST_CASE(npu_guest_qnt) {
+  const auto s = run_guest("qnt");
+  check_eq(s.lt[4].data[0], 254u, "s.lt[4].data[0]");
+  check_eq(s.a[3].data[1023], 0xc0800000u, "s.a[3].data[1023]");
 }
 
 TEST_CASE(npu_guest_sys) {
-  // tests/guest/npu/sys.S interleaves the three fences with a tfill/tstore
-  // pair, checks the stored bytes, then terminates with kernel.end; the step
-  // stops with StepStatus::kernel_end.
-  check_guest_image("sys", 256, tile_npu::StepStatus::kernel_end);
-}
-
-TEST_CASE(npu_guest_cfg_self_check) {
-  // tests/guest/npu/cfg.S programs config registers with cfg.seti/cfg.setx,
-  // reads them back with cfg.get, and reaches ebreak with a0 = 0 on success.
-  check_guest_image("cfg", 128);
+  const auto s = run_guest("sys");
+  check_eq(s.scalar.read_x(10), 256u, "s.scalar.read_x(10)");
+  check_eq(s.host.err_flags, 0u, "s.host.err_flags");
 }

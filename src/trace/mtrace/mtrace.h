@@ -1,32 +1,10 @@
 #pragma once
-
+#include "config.h"
 #include "events.h"
-#include "tile_npu/decode.h"
-
-#include <cstdint>
+#include <span>
 
 namespace tile_npu {
-
-// Dataflow events for instructions that do not touch memory. Memory moves are
-// emitted by the M_BLK executor while the descriptor and access pattern are
-// still live.
 void trace_npu_dataflow(const DecodedNpuInstr &instr, const State &state, MtraceRecorder &trace);
-
-// Memory-side events. The caller passes the pre-access descriptor values so
-// tracing does not observe the committed base.
-void trace_matrix_move(MtraceRecorder &trace, const MblkInstr &instr, std::uint64_t addr,
-                       std::int32_t row_stride, std::uint8_t rows, std::uint8_t cols,
-                       std::uint8_t elem, bool transpose);
-
-void trace_vector_move(MtraceRecorder &trace, const MblkInstr &instr,
-                       const VectorDescriptor &descriptor, std::uint8_t len, std::uint8_t elem);
-
-void trace_gather_tile(MtraceRecorder &trace, const MblkInstr &instr,
-                       const TileDescriptor &descriptor, std::uint8_t indexed_rows,
-                       std::uint8_t cols, std::uint8_t elem, const Vec32 &index);
-
-void trace_gather_vector(MtraceRecorder &trace, const MblkInstr &instr,
-                         const VectorDescriptor &descriptor, std::uint8_t indexed,
-                         std::uint8_t elem, const Vec32 &index);
-
+void trace_memory(const MemInstr &op, const State &state, Shape shape,
+                  std::span<const std::uint64_t> addresses, MtraceRecorder &trace);
 } // namespace tile_npu

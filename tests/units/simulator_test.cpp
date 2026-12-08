@@ -3,8 +3,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 #include "units/execute_helpers.h"
+#include "units/npu.h"
 
 using namespace tile_npu::test;
 
@@ -15,12 +17,10 @@ TEST_CASE(state) {
   check_eq(state.scalar.read_x(0), std::uint64_t{0}, "scalar x0 is hardwired to zero");
   check_eq(state.scalar.read_x(1), std::uint64_t{42}, "scalar x1 holds its value");
 
-  state.t[0][0] = 7;
-  state.tc[0].rows = 32;
-  state.tm[0].base_addr = 0x1000;
-  check_eq(state.t[1][0], std::uint8_t{0}, "tile slots are independent");
-  check_eq(state.tc[1].rows, std::uint8_t{0}, "tile config slots are independent");
-  check_eq(hex(state.tm[1].base_addr), hex(0), "descriptor slots are independent");
+  check_eq(state.mc[7].max_row, 31u, "MC reset shape");
+  check_eq(state.vc[7].max_idx, 31u, "VC reset shape");
+  check_eq(state.md[7].stride_bytes, 0u, "MD reset stride");
+  check(!state.c[3].valid, "MatC starts invalid");
 }
 
 TEST_CASE(memory_and_step) {
@@ -47,50 +47,125 @@ TEST_CASE(memory_and_step) {
 
   sim.reset(0x1004);
   const auto npu_result = sim.step();
-  check_eq(npu_result.status, tile_npu::StepStatus::illegal_instruction,
+  check_eq(npu_result.error, tile_npu::ErrorFlag::illegal_inst,
            "NPU-space reserved encoding status");
   check_eq(hex(npu_result.instr), hex(std::make_optional(0xf0000000u)),
            "NPU-space opcode is still fetched as 32 bits");
 
   sim.reset(0x1008);
   const auto fault = sim.step();
-  check_eq(fault.status, tile_npu::StepStatus::fetch_fault, "fetch fault status");
+  check_eq(fault.error, tile_npu::ErrorFlag::inst_fault, "fetch fault status");
   check(!fault.instr, "fetch fault reports no instruction");
   check_eq(hex(sim.state().scalar.pc), hex(0x1008), "failed fetch leaves PC unchanged");
   sim.reset(0x1002);
   check_eq(hex(sim.state().scalar.read_x(1)), hex(0), "reset clears simulator state");
 }
 
-TEST_CASE(empty_vadd) {
-  tile_npu::Ram memory(0x3800, 4);
-  write_word(memory, 0x3800, 0x0C000000u); // vadd v0, v0, v0; zero default len
-  tile_npu::Simulator sim(memory);
-  sim.reset(0x3800);
-  sim.state().v[0][0] = 42;
-  check_eq(sim.step().status, tile_npu::StepStatus::invalid_configuration,
-           "vadd with the default zero length is illegal");
-  check_eq(sim.state().v[0][0], std::uint32_t{42}, "rejected vadd leaves data untouched");
-  check_eq(hex(sim.state().scalar.pc), hex(0x3800), "rejected vadd keeps pc");
+TEST_CASE(config_pool_aliases_and_zero_slot) {
+  using namespace tile_npu;
+  using enum NpuDomain;
+  Ram ram(CODE_BASE, 64);
+  Simulator sim(ram);
+  check_eq(sim.step().status, StepStatus::idle, "idle does not fetch");
+  check_eq(sim.state().host.err_flags, 0u, "idle does not report a fetch fault");
+  sim.reset(CODE_BASE);
+  auto &s = sim.state();
+  auto step = [&](std::uint32_t word) {
+    write_word(ram, s.scalar.pc, word);
+    return sim.step();
+  };
+  s.scalar.write_x(1, UINT64_MAX);
+  for (auto pool : {ConfigPool::mc, ConfigPool::vc, ConfigPool::md})
+    check_eq(step(setx(pool, 0, 1)).status, StepStatus::retired,
+             "zero slot ignores invalid values");
+  check_eq(step(bind_cfg(vec, 29, 7, 2)).status, StepStatus::retired, "bind range");
+  check_eq(step(seti(ConfigPool::vc, 7, 2)).status, StepStatus::retired, "update shared slot");
+  for (unsigned i : {29u, 30u, 31u}) {
+    check_eq(step(fill(vec, i, 0x3f80)).status, StepStatus::retired, "BF16 fill");
+    check_eq(s.v[i].data[2], 0x3f800000u, "bound shape");
+    check_eq(s.v[i].data[3], 0u, "outside shape");
+  }
+  check_eq(step(setx(ConfigPool::md, 7, 1)).error, ErrorFlag::cfg_value_err, "high bits rejected");
+  check_eq(s.md[7].stride_bytes, 0u, "invalid write preserves MD");
+  check_eq(s.host.err_pc.value(), s.scalar.pc, "synchronous error PC");
+  check_eq(s.host.err_flags, 1u << 8, "CFG_VALUE_ERR");
+  check_eq(s.host.status, RunStatus::fault, "fault lifecycle");
+  check_eq(step(kernel_end()).error, ErrorFlag::cfg_value_err, "halt is latched until reset");
+  sim.reset(CODE_BASE);
+  check_eq(s.host.err_flags, 0u, "restart clears sticky flags");
+  check_eq(s.host.status, RunStatus::running, "running after restart");
+  check_eq(step(fence_mem()).status, StepStatus::retired, "synchronous memory fence");
+  check_eq(step(fence_all()).status, StepStatus::retired, "synchronous global fence");
+  s.scalar.write_x(10, 256);
+  const auto done = step(kernel_end());
+  check_eq(done.status, StepStatus::done, "kernel end");
+  check(!done.error, "DONE has no error");
+  check_eq(s.host.status, RunStatus::done, "DONE with nonzero a0");
+  sim.reset();
+  check_eq(s.host.status, RunStatus::idle, "host reset returns to IDLE");
+  check_eq(sim.step().status, StepStatus::idle, "reset does not restart the kernel");
 }
 
-TEST_CASE(failed_execution_is_non_mutating) {
-  tile_npu::Ram memory(0x4000, 8);
-  write_word(memory, 0x4000, 0x0C002080u); // vadd v0, v1, v2
-  write_word(memory, 0x4004, 0x0C022080u); // reserved4 is nonzero
+TEST_CASE(host_error_addresses_and_priority) {
+  using namespace tile_npu;
+  Ram ram(0, 32);
+  Simulator sim(ram);
+  auto &s = sim.state();
+  auto fault = [&](std::uint32_t word, std::uint64_t addr) {
+    write_word(ram, 0, word);
+    s.scalar.write_x(5, addr);
+    const auto result = sim.step();
+    check_eq(result.status, StepStatus::fault, "guest fault");
+    return result.error;
+  };
+  sim.reset(0);
+  s.v[1].binding.cfg_id = 1;
+  s.vc[1] = {0};
+  const auto gather = mem(NpuDomain::vec, MemOp::gather, 2, 5, 1);
+  check_eq(fault(gather, U48_MAX), ErrorFlag::cfg_usage_err, "usage before misalignment and range");
+  check(s.host.err_pc == 0 && !s.host.err_addr, "zero PC is a recorded report");
+  sim.reset(0);
+  check_eq(fault(gather, U48_MAX), ErrorFlag::npu_mem_misalign, "alignment before range");
+  check(s.host.err_pc == 0 && s.host.err_addr == U48_MAX, "misalignment records base");
+  sim.reset(0);
+  check_eq(fault(gather, U48_MAX + 1), ErrorFlag::npu_mem_fault, "aligned out-of-range access");
+  check(!s.host.err_pc && s.host.err_addr == U48_MAX + 1,
+        "asynchronous fault records address only");
+  sim.reset(2);
+  check_eq(sim.step().error, ErrorFlag::inst_misalign, "entry alignment");
+  check(s.host.err_pc == 2 && !s.host.err_addr, "instruction alignment has no data address");
+  HostStatus host{};
+  record_error(host, {.status = StepStatus::fault,
+                      .error = ErrorFlag::npu_mem_fault,
+                      .pc = 20,
+                      .fault_address = 0});
+  record_error(host, {.status = StepStatus::fault,
+                      .error = ErrorFlag::scalar_mem_fault,
+                      .pc = 0,
+                      .fault_address = 16});
+  record_error(host, {.status = StepStatus::fault, .error = ErrorFlag::illegal_inst, .pc = 24});
+  check(host.err_pc == 0 && host.err_addr == 0,
+        "first reports lock independently, including address zero");
+  check_eq(host.err_flags, (1u << 16) | (1u << 4) | (1u << 2), "errors are sticky");
+}
 
-  tile_npu::Simulator sim(memory);
-  sim.reset(0x4000);
-  auto &state = sim.state();
-  state.vc[0].dtype = state.vc[1].dtype = state.vc[2].dtype = tile_npu::DType::i32;
-  state.vc[0].len = state.vc[1].len = 1;
-  state.vc[2].len = 2;
-  state.v[0][0] = 99;
-  check_eq(sim.step().status, tile_npu::StepStatus::invalid_configuration, "shape mismatch status");
-  check_eq(state.v[0][0], std::uint32_t{99}, "shape mismatch does not partially execute vadd");
-  check_eq(hex(state.scalar.pc), hex(0x4000), "shape mismatch preserves pc");
-
-  state.scalar.pc = 0x4004;
-  check_eq(sim.step().status, tile_npu::StepStatus::illegal_instruction, "illegal encoding status");
-  check_eq(state.v[0][0], std::uint32_t{99}, "illegal encoding leaves state unchanged");
-  check_eq(hex(sim.state().scalar.pc), hex(0x4004), "illegal encoding preserves pc");
+TEST_CASE(scalar_physical_address_limit) {
+  using namespace tile_npu;
+  constexpr auto last_pc = U48_MAX - 3;
+  constexpr auto high = last_pc + 4;
+  Ram ram(last_pc, 12);
+  Simulator sim(ram);
+  write_word(ram, high, 0x13u);                        // Platform backing exists beyond u48.
+  for (const auto word : {0x0000a103u, 0x0020a023u}) { // lw / sw
+    write_word(ram, last_pc, word);
+    sim.reset(last_pc);
+    sim.state().scalar.write_x(1, high);
+    check_eq(sim.step().error, ErrorFlag::scalar_mem_fault, "aligned scalar access outside u48");
+    check_eq(sim.state().host.err_addr.value(), high, "preserve full effective address");
+  }
+  write_word(ram, last_pc, 0x13u);
+  sim.reset(last_pc);
+  check_eq(sim.step().status, StepStatus::retired, "last aligned instruction inside u48");
+  check_eq(sim.step().error, ErrorFlag::inst_fault, "fetch cannot cross physical limit");
+  check_eq(sim.state().host.err_pc.value(), high, "out-of-range fetch PC");
 }

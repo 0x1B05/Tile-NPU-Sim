@@ -1,409 +1,150 @@
 #include "mtrace.h"
 
-#include "tile_npu/instruction.h"
 #include "trace/names.h"
 #include "utils/common.h"
-
-#include <cstddef>
-#include <cstdint>
-#include <string_view>
-#include <utility>
-#include <variant>
 
 namespace tile_npu {
 namespace {
 
-TraceEndpointKind endpoint_kind(NpuDomain domain) {
-  switch (domain) {
-  case NpuDomain::tile: return TraceEndpointKind::tile;
-  case NpuDomain::acc: return TraceEndpointKind::acc;
-  case NpuDomain::vec32: return TraceEndpointKind::vec32;
-  default: return TraceEndpointKind::immediate;
-  }
-}
-
-TraceDescriptorKind descriptor_kind(NpuDomain domain) {
-  switch (domain) {
-  case NpuDomain::tile: return TraceDescriptorKind::tm;
-  case NpuDomain::acc: return TraceDescriptorKind::am;
-  case NpuDomain::vec32: return TraceDescriptorKind::vm;
-  default: return TraceDescriptorKind::none;
-  }
-}
-
-TraceEndpoint memory_endpoint(std::uint32_t bytes, std::uint8_t elem) {
-  return {.kind = TraceEndpointKind::memory, .bytes = bytes, .elem = elem};
-}
-
-TraceEndpoint matrix_endpoint(NpuDomain domain, std::uint8_t index, std::uint8_t rows,
-                              std::uint8_t cols, std::uint8_t elem, std::string_view part) {
-  return {.kind = endpoint_kind(domain),
-          .index = index,
-          .bytes = static_cast<std::uint32_t>(rows) * cols * elem,
-          .elem = elem,
-          .dims = 2,
-          .shape = {rows, cols},
+TraceEndpoint endpoint(NpuRegister reg, Shape shape, std::string_view part) {
+  constexpr std::array kinds{TraceEndpointKind::lt, TraceEndpointKind::rt, TraceEndpointKind::acc,
+                             TraceEndpointKind::vec, TraceEndpointKind::matc};
+  const bool vector = reg.domain == NpuDomain::vec;
+  const auto width = static_cast<std::uint8_t>(element_bytes(reg.domain));
+  return {.kind = kinds.at(static_cast<unsigned>(reg.domain)),
+          .index = reg.index,
+          .bytes = unsigned(shape.rows) * shape.cols * width,
+          .elem = width,
+          .dims = static_cast<std::uint8_t>(vector ? 1 : 2),
+          .shape = vector ? std::array<std::uint8_t, 2>{shape.cols, 0}
+                          : std::array{shape.rows, shape.cols},
           .part = part};
 }
-
-TraceEndpoint vector_endpoint(std::uint8_t index, std::uint8_t len, std::uint8_t elem,
-                              std::string_view part) {
-  return {.kind = TraceEndpointKind::vec32,
-          .index = index,
-          .bytes = static_cast<std::uint32_t>(len) * elem,
-          .elem = elem,
-          .dims = 1,
-          .shape = {len, 0},
-          .part = part};
-}
-
-TraceEndpoint domain_endpoint(const State &state, NpuDomain domain, std::uint8_t index,
-                              std::string_view part) {
-  switch (domain) {
-  case NpuDomain::tile:
-    return trace_matrix_endpoint(TraceEndpointKind::tile, index, state.tc[index], part);
-  case NpuDomain::acc:
-    return trace_matrix_endpoint(TraceEndpointKind::acc, index, state.ac[index], part);
-  case NpuDomain::vec32: return trace_vector_endpoint(index, state.vc[index], part);
-  default: return {.part = part};
-  }
-}
-
-void add_source(TraceEvent &event, TraceEndpoint endpoint) {
-  if (event.src_count < event.src.size()) event.src[event.src_count++] = endpoint;
-}
-
-void add_dest(TraceEvent &event, TraceEndpoint endpoint) {
-  if (event.dst_count < event.dst.size()) event.dst[event.dst_count++] = endpoint;
-}
-
-void emit_move(MtraceRecorder &trace, std::string_view op, TraceEndpoint src, TraceEndpoint dst,
-               TraceMemory memory = {}) {
-  TraceEvent event;
-  event.type = TraceEventType::move;
-  event.op = op;
-  event.src[0] = src;
-  event.src_count = 1;
-  event.dst[0] = dst;
-  event.dst_count = 1;
-  event.mem = memory;
-  trace.emit(std::move(event));
-}
-
-void emit_write(MtraceRecorder &trace, std::string_view op, TraceEndpoint dst) {
-  TraceEvent event;
-  event.type = TraceEventType::move;
-  event.op = op;
-  event.dst[0] = dst;
-  event.dst_count = 1;
-  trace.emit(std::move(event));
-}
-
-void emit_compute(MtraceRecorder &trace, std::string_view op, const TraceEvent &event,
-                  std::uint32_t macs = 0) {
-  TraceEvent out = event;
-  out.type = TraceEventType::compute;
-  out.op = op;
-  out.macs = macs;
-  trace.emit(std::move(out));
-}
-
-std::string_view mblk_op_name(const MblkInstr &instr) {
-  const bool tile = instr.reg.domain == NpuDomain::tile;
-  const bool acc = instr.reg.domain == NpuDomain::acc;
-  switch (instr.op) {
-  case MblkOp::load: return tile ? "tload" : acc ? "aload" : "vload";
-  case MblkOp::store: return tile ? "tstore" : acc ? "astore" : "vstore";
-  case MblkOp::gather: return tile ? "tload.gather" : "vload.gather";
-  }
-  return "mblk";
-}
-
-TraceMemory block_memory(const MblkInstr &instr, std::uint64_t addr, std::int32_t row_stride,
-                         std::uint8_t rows, std::uint8_t cols, std::uint8_t elem, bool transpose) {
-  return {.kind = TraceMemoryKind::block,
-          .region = TraceRegion::ram,
-          .addr = addr,
-          .elem = elem,
-          .rows = rows,
-          .cols = cols,
-          .row_stride = row_stride,
-          .col_order = transpose,
-          .desc_kind = descriptor_kind(instr.reg.domain),
-          .desc_index = instr.reg.index};
-}
-
-TraceMemory linear_memory(const MblkInstr &instr, std::uint64_t addr, std::uint32_t count,
-                          std::int32_t stride, std::uint8_t elem, TraceDescriptorKind kind) {
-  return {.kind = TraceMemoryKind::linear,
-          .region = TraceRegion::ram,
-          .addr = addr,
-          .count = count,
-          .stride = stride,
-          .elem = elem,
-          .desc_kind = kind,
-          .desc_index = instr.reg.index};
-}
-
-std::uint64_t add_signed(std::uint64_t base, std::int64_t offset) {
-  return offset >= 0 ? base + static_cast<std::uint64_t>(offset)
-                     : base - static_cast<std::uint64_t>(-offset);
-}
-
 } // namespace
 
-void trace_matrix_move(MtraceRecorder &trace, const MblkInstr &instr, std::uint64_t addr,
-                       std::int32_t row_stride, std::uint8_t rows, std::uint8_t cols,
-                       std::uint8_t elem, bool transpose) {
-  if (!trace.has_callback()) return;
-  const auto bytes = static_cast<std::uint32_t>(rows) * cols * elem;
-  const auto memory = memory_endpoint(bytes, elem);
-  const auto reg = matrix_endpoint(instr.reg.domain, instr.reg.index, rows, cols, elem,
-                                   is_store(instr.op) ? "src" : "dst");
-  const auto mem = block_memory(instr, addr, row_stride, rows, cols, elem, transpose);
-  if (is_store(instr.op)) {
-    emit_move(trace, mblk_op_name(instr), reg, memory, mem);
-  } else {
-    emit_move(trace, mblk_op_name(instr), memory, reg, mem);
-  }
-}
-
-void trace_vector_move(MtraceRecorder &trace, const MblkInstr &instr,
-                       const VectorDescriptor &descriptor, std::uint8_t len, std::uint8_t elem) {
-  if (!trace.has_callback()) return;
-  const auto bytes = static_cast<std::uint32_t>(len) * elem;
-  const auto memory = memory_endpoint(bytes, elem);
-  const auto reg = vector_endpoint(instr.reg.index, len, elem, is_store(instr.op) ? "src" : "dst");
-  const auto mem = linear_memory(instr, descriptor.base_addr, len, descriptor.stride_bytes, elem,
-                                 TraceDescriptorKind::vm);
-  if (is_store(instr.op)) {
-    emit_move(trace, mblk_op_name(instr), reg, memory, mem);
-  } else {
-    emit_move(trace, mblk_op_name(instr), memory, reg, mem);
-  }
-}
-
-void trace_gather_tile(MtraceRecorder &trace, const MblkInstr &instr,
-                       const TileDescriptor &descriptor, std::uint8_t indexed_rows,
-                       std::uint8_t cols, std::uint8_t elem, const Vec32 &index) {
-  if (!trace.has_callback()) return;
-  const auto bytes = static_cast<std::uint32_t>(cols) * elem;
-  for (std::uint8_t row = 0; row < indexed_rows; ++row) {
-    const auto addr = add_signed(descriptor.base_addr, static_cast<std::int64_t>(index[row]) *
-                                                           descriptor.row_stride_bytes);
-    const auto memory = memory_endpoint(bytes, elem);
-    const auto reg = matrix_endpoint(instr.reg.domain, instr.reg.index, 1, cols, elem, "dst");
-    const auto mem = linear_memory(instr, addr, cols, elem, elem, TraceDescriptorKind::tm);
-    emit_move(trace, mblk_op_name(instr), memory, reg, mem);
-  }
-}
-
-void trace_gather_vector(MtraceRecorder &trace, const MblkInstr &instr,
-                         const VectorDescriptor &descriptor, std::uint8_t indexed,
-                         std::uint8_t elem, const Vec32 &index) {
-  if (!trace.has_callback()) return;
-  for (std::uint8_t lane = 0; lane < indexed; ++lane) {
-    const auto addr = add_signed(descriptor.base_addr,
-                                 static_cast<std::int64_t>(index[lane]) * descriptor.stride_bytes);
-    const auto memory = memory_endpoint(elem, elem);
-    const auto reg = vector_endpoint(instr.reg.index, 1, elem, "dst");
-    const auto mem = linear_memory(instr, addr, 1, 0, elem, TraceDescriptorKind::vm);
-    emit_move(trace, mblk_op_name(instr), memory, reg, mem);
+void trace_memory(const MemInstr &op, const State &state, Shape shape,
+                  std::span<const std::uint64_t> addresses, MtraceRecorder &trace) {
+  const bool vector = op.reg.domain == NpuDomain::vec;
+  const bool gather = op.op == MemOp::gather;
+  const auto stride = bound_stride(state, op.reg);
+  const unsigned groups = gather ? (vector ? shape.cols : shape.rows) : 1;
+  const Shape chunk = gather ? Shape{1, vector ? std::uint8_t{1} : shape.cols} : shape;
+  for (unsigned i = 0; i < groups; ++i) {
+    TraceEvent event;
+    event.op = trace::mnemonic(op);
+    const auto reg = endpoint(op.reg, chunk, op.store() ? "src" : "dst");
+    const TraceEndpoint mem{
+        .kind = TraceEndpointKind::memory, .bytes = reg.bytes, .elem = reg.elem};
+    event.src[event.src_count++] = op.store() ? reg : mem;
+    if (gather)
+      event.src[event.src_count++] = endpoint({NpuDomain::vec, op.gather_index}, {1, 1}, "index");
+    event.dst[event.dst_count++] = op.store() ? mem : reg;
+    event.mem = {.kind = vector || gather ? TraceMemoryKind::linear : TraceMemoryKind::block,
+                 .addr = addresses[i * (vector ? 1 : MATRIX_EXTENT)],
+                 .count = chunk.cols,
+                 .stride = gather ? reg.elem : stride,
+                 .elem = reg.elem,
+                 .rows = shape.rows,
+                 .cols = shape.cols,
+                 .row_stride = stride,
+                 .col_order = op.transpose(),
+                 .desc_kind = TraceDescriptorKind::md,
+                 .desc_index = register_binding(state, op.reg).md_id};
+    trace.emit(std::move(event));
   }
 }
 
 void trace_npu_dataflow(const DecodedNpuInstr &instr, const State &state, MtraceRecorder &trace) {
-  if (!trace.has_callback()) return;
-
+  if (std::holds_alternative<MemInstr>(instr)) return;
+  TraceEvent event;
+  event.type = TraceEventType::compute;
+  const auto shape = [&](NpuRegister reg) {
+    if (reg.domain != NpuDomain::matc) return bound_shape(state, reg);
+    const auto bounds = state.c[reg.index].bounds;
+    return Shape{static_cast<std::uint8_t>(bounds.max_row + 1),
+                 static_cast<std::uint8_t>(bounds.max_col + 1)};
+  };
+  const auto src = [&](NpuRegister reg, std::string_view part,
+                       std::optional<Shape> slice = std::nullopt) {
+    event.src.at(event.src_count++) = endpoint(reg, slice ? *slice : shape(reg), part);
+  };
+  const auto dst = [&](NpuRegister reg, std::optional<Shape> slice = std::nullopt) {
+    event.dst.at(event.dst_count++) = endpoint(reg, slice ? *slice : shape(reg), "dst");
+  };
+  std::visit([&](const auto &op) { event.op = trace::mnemonic(op); }, instr);
   std::visit(
-      Overloaded{
-          [&](const FillInstr &i) {
-            const bool from_scalar = std::holds_alternative<ScalarRegister>(i.value);
-            emit_write(trace, trace::fill_mnemonic(i.dest.domain, from_scalar),
-                       domain_endpoint(state, i.dest.domain, i.dest.index, "dst"));
-          },
-          [&](const MoveInstr &i) {
-            emit_move(trace, trace::move_mnemonic(i.dest.domain),
-                      domain_endpoint(state, i.src.domain, i.src.index, "src"),
-                      domain_endpoint(state, i.dest.domain, i.dest.index, "dst"));
-          },
-          [&](const RowInstr &i) {
-            const auto &mconfig = state.ac[i.matrix.index];
-            const auto &vconfig = state.vc[i.vector.index];
-            const auto elem = trace_elem_bytes(mconfig.dtype);
-            const auto matrix =
-                matrix_endpoint(NpuDomain::acc, i.matrix.index, 1, mconfig.cols, elem, "mat");
-            const auto vector = vector_endpoint(i.vector.index, vconfig.len, elem, "vec");
-            if (i.op == RowOp::insert) {
-              emit_move(trace, "ainsert.row", vector, matrix);
-            } else {
-              emit_move(trace, "aextract.row", matrix, vector);
-            }
-          },
-          [&](const LaneInsertInstr &i) {
-            const auto &config = state.vc[i.dest.index];
-            emit_write(trace, "vinsert",
-                       vector_endpoint(i.dest.index, 1, trace_elem_bytes(config.dtype), "dst"));
-          },
-          [&](const LaneBroadcastInstr &i) {
-            const auto &src_config = state.vc[i.src.index];
-            const auto &dst_config = state.vc[i.dest.index];
-            const auto elem = trace_elem_bytes(src_config.dtype);
-            emit_move(trace, "vbroadcast", vector_endpoint(i.src.index, 1, elem, "src"),
-                      vector_endpoint(i.dest.index, dst_config.len, elem, "dst"));
-          },
-          [&](const MmaInstr &i) {
-            const auto &lhs = state.tc[i.src_a.index];
-            const auto &rhs = state.tc[i.src_b.index];
-            const auto &dst = state.ac[i.dest.index];
-            TraceEvent event;
-            add_source(event,
-                       trace_matrix_endpoint(TraceEndpointKind::tile, i.src_a.index, lhs, "a"));
-            add_source(event,
-                       trace_matrix_endpoint(TraceEndpointKind::tile, i.src_b.index, rhs, "b"));
-            if (i.op == MmaOp::nt_acc) {
-              add_source(event, trace_matrix_endpoint(TraceEndpointKind::acc, i.dest.index, dst,
-                                                      "acc_in"));
-            }
-            add_dest(event, trace_matrix_endpoint(TraceEndpointKind::acc, i.dest.index, dst, "d"));
-            emit_compute(trace, trace::mma_mnemonic(i.op), event,
-                         static_cast<std::uint32_t>(lhs.rows) * rhs.rows * lhs.cols);
-          },
-          [&](const VmmaInstr &i) {
-            const auto &lhs = state.tc[i.src_a.index];
-            const auto &rhs = state.tc[i.src_b.index];
-            const auto &dst = state.vc[i.dest.index];
-            TraceEvent event;
-            add_source(event, matrix_endpoint(NpuDomain::tile, i.src_a.index, 1, lhs.cols, 1, "a"));
-            add_source(event,
-                       trace_matrix_endpoint(TraceEndpointKind::tile, i.src_b.index, rhs, "b"));
-            if (i.op == VmmaOp::nt_acc) {
-              add_source(event, trace_vector_endpoint(i.dest.index, dst, "acc_in"));
-            }
-            add_dest(event, trace_vector_endpoint(i.dest.index, dst, "d"));
-            emit_compute(trace, trace::vmma_mnemonic(i.op), event,
-                         static_cast<std::uint32_t>(rhs.rows) * rhs.cols);
-          },
-          [&](const AdequantInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, NpuDomain::acc, i.src.index, "s0"));
-            add_source(event, trace_vector_endpoint(i.col_scale, state.vc[i.col_scale], "vcol"));
-            add_source(event, trace_vector_endpoint(i.row_scale, state.vc[i.row_scale], "vrow"));
-            add_dest(event, domain_endpoint(state, NpuDomain::acc, i.dest.index, "d"));
-            emit_compute(trace, trace::adequant_mnemonic(), event);
-          },
-          [&](const VdequantInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, NpuDomain::vec32, i.src.index, "s0"));
-            add_source(event, trace_vector_endpoint(i.col_scale, state.vc[i.col_scale], "vcol"));
-            add_source(event, trace_vector_endpoint(i.row_scale, state.vc[i.row_scale], "vrow"));
-            add_dest(event, domain_endpoint(state, NpuDomain::vec32, i.dest.index, "d"));
-            emit_compute(trace, trace::vdequant_mnemonic(), event);
-          },
-          [&](const EbinInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src1.domain, i.src1.index, "s0"));
-            if (const auto *src2 = std::get_if<NpuRegister>(&i.src2)) {
-              add_source(event, domain_endpoint(state, src2->domain, src2->index, "s1"));
-            }
-            add_dest(event, domain_endpoint(state, i.dest.domain, i.dest.index, "d"));
-            const bool from_scalar = std::holds_alternative<ScalarRegister>(i.src2);
-            emit_compute(trace, trace::ebin_mnemonic(i.dest.domain, i.op, from_scalar), event);
-          },
-          [&](const EunInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src.domain, i.src.index, "s0"));
-            add_dest(event, domain_endpoint(state, i.dest.domain, i.dest.index, "d"));
-            emit_compute(trace, trace::eun_mnemonic(i.dest.domain, i.op), event);
-          },
-          [&](const CmpInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src1.domain, i.src1.index, "s0"));
-            if (const auto *src2 = std::get_if<NpuRegister>(&i.src2)) {
-              add_source(event, domain_endpoint(state, src2->domain, src2->index, "s1"));
-            }
-            add_dest(event, domain_endpoint(state, i.dest.domain, i.dest.index, "d"));
-            const bool from_scalar = std::holds_alternative<ScalarRegister>(i.src2);
-            emit_compute(trace, trace::cmp_mnemonic(i.op, from_scalar), event);
-          },
-          [&](const BcastInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src1.domain, i.src1.index, "s0"));
-            add_source(event,
-                       trace_vector_endpoint(i.vector.index, state.vc[i.vector.index], "vec"));
-            add_dest(event, domain_endpoint(state, i.dest.domain, i.dest.index, "d"));
-            emit_compute(trace, trace::bcast_mnemonic(i.op, i.by_col), event);
-          },
-          [&](const Er4Instr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.arg.domain, i.arg.index, "arg"));
-            add_source(event, domain_endpoint(state, i.src1.domain, i.src1.index, "s0"));
-            add_source(event, domain_endpoint(state, i.src2.domain, i.src2.index, "s1"));
-            add_dest(event, domain_endpoint(state, i.dest.domain, i.dest.index, "d"));
-            // fmadd performs one fused multiply-add per active element.  Count
-            // lanes/elements, not instruction issue slots; the latter is
-            // already represented by the event itself.
-            std::uint32_t macs = 0;
-            if (i.op == Er4Op::fmadd) {
-              if (i.dest.domain == NpuDomain::acc) {
-                macs = static_cast<std::uint32_t>(state.ac[i.dest.index].rows) *
-                       state.ac[i.dest.index].cols;
-              } else if (i.dest.domain == NpuDomain::vec32) {
-                macs = state.vc[i.dest.index].len;
-              }
-            }
-            emit_compute(trace, trace::er4_mnemonic(i.dest.domain, i.op), event, macs);
-          },
-          [&](const MaskInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src.domain, i.src.index, "s0"));
-            add_dest(event, domain_endpoint(state, i.dest.domain, i.dest.index, "d"));
-            const bool from_scalar = std::holds_alternative<ScalarRegister>(i.fill);
-            emit_compute(trace, trace::mask_mnemonic(i.dest.domain, i.op, from_scalar), event);
-          },
-          [&](const AreduceInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src.domain, i.src.index, "s0"));
-            add_dest(event, domain_endpoint(state, i.dest.domain, i.dest.index, "d"));
-            emit_compute(trace, trace::areduce_mnemonic(i.op), event);
-          },
-          [&](const AreduceArgmaxInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src.domain, i.src.index, "s0"));
-            add_dest(event, domain_endpoint(state, i.index_dest.domain, i.index_dest.index, "idx"));
-            add_dest(event, domain_endpoint(state, i.value_dest.domain, i.value_dest.index, "val"));
-            emit_compute(trace, trace::areduce_argmax_mnemonic(), event);
-          },
-          [&](const VreduceInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src.domain, i.src.index, "s0"));
-            add_dest(event, domain_endpoint(state, i.dest.domain, i.dest.index, "d"));
-            emit_compute(trace, trace::vreduce_mnemonic(i.op), event);
-          },
-          [&](const VreduceArgmaxInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src.domain, i.src.index, "s0"));
-            add_dest(event, domain_endpoint(state, i.index_dest.domain, i.index_dest.index, "idx"));
-            add_dest(event, domain_endpoint(state, i.value_dest.domain, i.value_dest.index, "val"));
-            emit_compute(trace, trace::vreduce_argmax_mnemonic(), event);
-          },
-          [&](const AquantInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src.domain, i.src.index, "s0"));
-            add_dest(event, domain_endpoint(state, i.dest.domain, i.dest.index, "d"));
-            add_source(event, trace_vector_endpoint(i.scale, state.vc[i.scale], "scale"));
-            emit_compute(trace, trace::aquant_mnemonic(), event);
-          },
-          [&](const TdequantInstr &i) {
-            TraceEvent event;
-            add_source(event, domain_endpoint(state, i.src.domain, i.src.index, "s0"));
-            add_source(event, trace_vector_endpoint(i.scale, state.vc[i.scale], "scale"));
-            add_dest(event, domain_endpoint(state, i.dest.domain, i.dest.index, "d"));
-            emit_compute(trace, trace::tdequant_mnemonic(), event);
-          },
-          [](const auto &) {},
-      },
+      Overloaded{[&](const FillInstr &op) {
+                   event.type = TraceEventType::move;
+                   dst(op.dest);
+                 },
+                 [&](const CopyInstr &op) {
+                   event.type = TraceEventType::move;
+                   src(op.src, "src");
+                   dst(op.dest);
+                 },
+                 [&](const RowLaneInstr &op) {
+                   event.type = TraceEventType::move;
+                   if (const auto *reg = std::get_if<NpuRegister>(&op.src))
+                     src(*reg, "src",
+                         Shape{1, op.op == RowLaneOp::broadcast_lane ? std::uint8_t{1}
+                                                                     : shape(*reg).cols});
+                   dst(op.dest, Shape{1, op.op == RowLaneOp::insert_lane ? std::uint8_t{1}
+                                                                         : shape(op.dest).cols});
+                 },
+                 [&](const EbinInstr &op) {
+                   src(op.lhs, "a");
+                   if (const auto *b = std::get_if<NpuRegister>(&op.rhs)) src(*b, "b");
+                   dst(op.dest);
+                 },
+                 [&](const BcastInstr &op) {
+                   src(op.matrix, "matrix");
+                   src(op.vector, "vector");
+                   dst(op.dest);
+                 },
+                 [&](const EunInstr &op) {
+                   src(op.src, "src");
+                   dst(op.dest);
+                 },
+                 [&](const FmaInstr &op) {
+                   src(op.lhs, "a");
+                   src(op.rhs, "b");
+                   src(op.addend, "addend");
+                   dst(op.dest);
+                   const auto d = shape(op.dest);
+                   event.macs = d.rows * d.cols;
+                 },
+                 [&](const MaskInstr &op) {
+                   src(op.src, "src");
+                   dst(op.dest);
+                 },
+                 [&](const ReduceInstr &op) {
+                   src(op.src, "src");
+                   dst(op.dest);
+                   if (op.op == ReduceOp::argmax) dst(op.value_dest);
+                 },
+                 [&](const MmaInstr &op) {
+                   auto a = shape(op.lhs);
+                   if (op.vector) a.rows = 1;
+                   src(op.lhs, "lhs", a);
+                   src(op.rhs, "rhs");
+                   if (op.accumulate) src(op.dest, "accumulator");
+                   dst(op.dest);
+                   event.macs = a.rows * a.cols * shape(op.rhs).rows;
+                 },
+                 [&](const DrainInstr &op) {
+                   src(op.src, "accumulator");
+                   src(op.row_scale, "row_scale", Shape{1, shape(op.dest).rows});
+                   src(op.col_scale, "col_scale");
+                   if (op.add) src(op.dest, "addend");
+                   dst(op.dest);
+                 },
+                 [&](const QuantInstr &op) {
+                   src(op.src, "src");
+                   src(op.scale, "scale");
+                   dst(op.dest);
+                 },
+                 [](const MemInstr &) { unreachable("memory trace uses the transfer addresses"); }},
       instr);
+  trace.emit(std::move(event));
 }
-
 } // namespace tile_npu

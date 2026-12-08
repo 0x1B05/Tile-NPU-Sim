@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -100,15 +101,18 @@ bool write_dump(const Ram &memory, const DumpRange &range) {
 
 } // namespace
 
-std::string halt_message(const StepResult &result) {
+std::string halt_message(const StepResult &result, const HostStatus &host) {
   std::ostringstream out;
-  out << status_name(result.status) << " at pc=" << hex64(result.pc);
+  out << result_name(result) << " at pc=" << hex64(result.pc);
   if (result.instr) {
     out << " instruction=" << hex32(*result.instr);
   }
   if (result.fault_address) {
     out << " address=" << hex64(*result.fault_address);
   }
+  if (host.status == RunStatus::fault)
+    out << " err_flags=" << hex32(host.err_flags) << " err_pc=" << hex64(host.err_pc.value_or(0))
+        << " err_addr=" << hex64(host.err_addr.value_or(0));
   return out.str();
 }
 
@@ -191,10 +195,7 @@ int run_images(const Options &options) {
   tile_npu::Simulator sim(bus);
 #ifdef CONFIG_ITRACE
   if (itrace_writer) {
-    sim.set_itrace_callback(
-        [&itrace_writer](std::uint64_t pc, std::uint32_t instr,
-                         const std::optional<DecodedInstr> &decoded,
-                         StepStatus status) { (*itrace_writer)(pc, instr, decoded, status); });
+    sim.set_itrace_callback(std::ref(*itrace_writer));
   }
 #endif
 #ifdef CONFIG_MTRACE
@@ -222,7 +223,6 @@ int run_images(const Options &options) {
   }
 #endif
 
-  // A guest stops at ebreak or kernel.end with a0 as the process exit code.
   const auto halt_result = npu_exec(sim, options.step_limit);
   // Make normal stop/error paths visible even when a writer is in batch mode.
 #ifdef CONFIG_ITRACE
@@ -242,17 +242,16 @@ int run_images(const Options &options) {
     std::cerr << "step limit reached\n";
     return 1;
   }
-  switch (halt_result->status) {
-  case StepStatus::breakpoint:
-  case StepStatus::kernel_end: {
+  if (halt_result->status == StepStatus::done) return 0;
+  if (halt_result->error == ErrorFlag::ebreak_stop) {
     const auto exit_code = sim.state().scalar.read_x(EXIT_CODE_REG);
     if (exit_code != 0) {
       std::cerr << "guest exited with a0=" << exit_code << '\n';
     }
-    return static_cast<int>(exit_code);
+    return exit_code <= 255 ? static_cast<int>(exit_code) : 1;
   }
-  default: std::cerr << halt_message(*halt_result) << '\n'; return 1;
-  }
+  std::cerr << halt_message(*halt_result, sim.state().host) << '\n';
+  return 1;
 }
 
 } // namespace tile_npu::monitor

@@ -1,6 +1,6 @@
 # Tile-NPU functional simulator
 
-A functional simulator for the [Tile-NPU ISA](https://github.com/0x1B05/Tile-NPU-ISA): a single-hart, in-order model that executes 32-bit RV64IM and Zifencei scalar instructions together with the NPU instruction set. `fence.i` retires without additional work because stores complete synchronously and every fetch reads the same memory.
+A functional simulator for the [Tile-NPU ISA](https://github.com/0x1B05/Tile-NPU-ISA): a single-hart, in-order model that executes 32-bit RV64IM and Zifencei scalar instructions together with Tile-NPU ISA v1.0. LT and RT hold signed byte matrices, Acc and Vec hold 32-bit elements, and MMA accumulates into four i32 MatC registers. MC/VC shape slots and MD stride slots are shared through per-register bindings. Slot zero supplies full shapes and contiguous strides. `fence.i` retires without additional work because stores complete synchronously and every fetch reads the same memory.
 
 ## Build and test
 
@@ -27,7 +27,7 @@ python3 tests/run.py all --build
 
 ## Running programs
 
-`sim` loads a flat binary at `0x80000000` into 1 GiB of RAM and starts execution there. A guest stops at `ebreak` (or `kernel.end` on the NPU side) with `a0` as the process exit code, 0 meaning success. A 16550-lite serial console is MMIO-mapped at `0x10000000`: storing a byte prints it on the host, and the status register always reads ready.
+`sim` loads a flat binary at `0x80000000` into 1 GiB of RAM and starts execution there. `kernel.end` sets DONE and exits successfully. At `ebreak` the runner reads `a0`: values 0–255 become process exit codes and larger values return 1, with the full nonzero value printed. Other faults print the sticky error flags and the first reported PC and data address. A 16550-lite serial console is MMIO-mapped at `0x10000000`: storing a byte prints it on the host, and the status register always reads ready.
 
 `--itrace` writes each fetched instruction as `[ITRACE] pc: encoding  disassembly` to `itrace.log`; `--mtrace` writes the data path to `mtrace.mtrb`. Both default to the first image's directory; `--trace-dir DIR` writes them under DIR instead. `--trace=itrace|mtrace|all` is the combined runtime selector when both backends are compiled, while `--itrace` and `--mtrace` remain shortcuts. `--trace-start ADDR` and `--trace-end ADDR` restrict tracing to PCs `[pc_start, pc_end)`; addresses accept hex or decimal, the default start is 0, and end 0 means unlimited. Build the simulator with `xmake f --trace=itrace|mtrace|all` to compile the corresponding backends; guest serial output stays on stdout.
 
@@ -48,6 +48,10 @@ xmake run sim -i path/to/program.bin
 ```
 (sdb) si 3        # step 3 instructions; an empty line repeats the previous command
 (sdb) info r      # pc and scalar registers
+(sdb) info cfg    # MC/VC/MD pools and the effective md0 strides
+(sdb) info bind   # data register bindings
+(sdb) info c 2    # MatC valid bit, bounds, and raw elements (also lt/rt/a/v INDEX)
+(sdb) info host   # STATUS, ERR_FLAGS, ERR_PC and ERR_ADDR
 (sdb) x 4 0x80010000
 (sdb) c           # continue until the program stops
 ```
@@ -62,12 +66,7 @@ scalar registers and next PC against the functional simulator at each ordinary
 instruction retirement. The reference exports `difftest_regcpy(gpr, pc, to_ref)`,
 where `gpr` points to 32 `uint64_t` registers and `pc` points to one `uint64_t`.
 
-`difftest_configcpy(type, words, to_ref)` transfers one complete configuration
-register group. The type is the ISA CFG_REG selector (TC, TM, AC, AM, VC, VM
-in that order), not the ordinal of the C++ enum. Each register uses its ISA
-layout: 1, 3, 1, 3, 1 or 3 words respectively. The buffer contains consecutive
-registers starting at index zero, least-significant 32-bit word first. Normal
-comparison reads from the reference; debugger reattachment restores it.
+The remaining entry points are `difftest_init(port)`, `difftest_memcpy(addr, buf, size, to_ref)`, and `difftest_exec(count)`. This matches the retirement interface in Tile-NPU-Core at `e51d27f`. The reference executes NPU configuration and bindings from the instruction stream.
 
 ## Guest tests
 
@@ -92,6 +91,8 @@ The suite is assembled against a minimal custom env (`tests/guest/riscv-tests-en
 xmake build qwen3_app        # build/apps/qwen3/qwen3.bin
 ```
 
+Decode uses VMMA on resident LT activation tiles and streamed RT weights. Prefill processes up to four output blocks per group using c0..c3. Both accumulate across the full K dimension before applying row and column scales with DRAIN.
+
 Running it needs a converted model blob and a Q3P prompt image. Fetch the pinned weights and tokenizer into `external/qwen3/`, then convert the model to the flat q8s32 Q3B blob (per-row symmetric int8 weights, f32 scales, 32x32 tiled weights):
 
 ```sh
@@ -99,7 +100,7 @@ scripts/qwen3/fetch_model.sh   # set HF_BASE=... for another mirror
 python3 scripts/qwen3/convert.py real external/qwen3 build/apps/qwen3/model.q3b
 ```
 
-`--max-pos N` caps positions; conversion needs python3 with numpy. Run `scripts/qwen3/convert.py --help` for all options; `--verbose` reports per-tensor quantization errors and `--quiet` suppresses progress. The embedding table is q8s32 with one scale per vocabulary row and is stored as `[V/32][D/32][32][32]` tiles in `[V][D]` order; one 32x32 Tile holds one token's hidden vector for `D <= 1024`. Tokenize a prompt into a Q3P image and load it with the model; the two images must land at the addresses the guest is linked against (`BLOB_BASE` in `apps/qwen3/include/q3b.h`, `PROMPT_BASE` in `apps/qwen3/include/q3p.h`):
+`--max-pos N` caps positions; conversion needs python3 with numpy. Run `scripts/qwen3/convert.py --help` for all options; `--verbose` reports per-tensor quantization errors and `--quiet` suppresses progress. The embedding table is q8s32 with one scale per vocabulary row and is stored as `[V/32][D/32][32][32]` tiles in `[V][D]` order; the guest loads up to 32 D-blocks per LT register and iterates for wider embeddings. Tokenize a prompt into a Q3P image and load it with the model; the two images must land at the addresses the guest is linked against (`BLOB_BASE` in `apps/qwen3/include/q3b.h`, `PROMPT_BASE` in `apps/qwen3/include/q3p.h`):
 
 ```sh
 python3 scripts/qwen3/tokenize_prompt.py "你好" --out build/apps/qwen3/prompt.bin

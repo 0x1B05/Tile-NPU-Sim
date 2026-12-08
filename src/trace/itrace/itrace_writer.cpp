@@ -9,11 +9,12 @@ namespace tile_npu::trace {
 
 ItraceWriter::~ItraceWriter() { out_.flush(); }
 
-void ItraceWriter::operator()(std::uint64_t pc, std::uint32_t instr,
-                              const std::optional<DecodedInstr> &decoded, StepStatus status) {
-  out_ << "[ITRACE] " << hex64(pc) << ": " << hex32(instr) << "  " << disassemble(pc, decoded);
-  if (status != StepStatus::retired) {
-    out_ << "  ; " << status_name(status);
+void ItraceWriter::operator()(const StepResult &result,
+                              const std::optional<DecodedInstr> &decoded) {
+  out_ << "[ITRACE] " << hex64(result.pc) << ": " << hex32(*result.instr) << "  "
+       << disassemble(result.pc, decoded);
+  if (result.status != StepStatus::retired) {
+    out_ << "  ; " << result_name(result);
   }
   out_ << '\n';
   if (flush_each_line_) {

@@ -13,6 +13,7 @@
 using namespace tile_npu::test;
 
 namespace {
+using tile_npu::ErrorFlag;
 using tile_npu::Ram;
 using tile_npu::Simulator;
 using tile_npu::StepResult;
@@ -57,10 +58,11 @@ constexpr std::uint32_t j(std::int32_t imm, std::uint32_t rd = 3) {
          (((bits >> 11) & 1u) << 20) | (((bits >> 12) & 0xffu) << 12) | (rd << 7) | 0x6fu;
 }
 
-void expect_step(const StepResult &result, StepStatus status, std::uint32_t word,
+void expect_step(const StepResult &result, std::optional<ErrorFlag> error, std::uint32_t word,
                  std::optional<std::uint64_t> fault_address = std::nullopt) {
   const std::string what = "step " + to_hex(word);
-  check_eq(result.status, status, what + ": status");
+  check_eq(result.status, error ? StepStatus::fault : StepStatus::retired, what + ": status");
+  check_eq(result.error, error, what + ": error");
   check_eq(hex(result.pc), hex(CODE_BASE), what + ": pc");
   check_eq(hex(result.instr), hex(std::make_optional(word)), what + ": instr");
   check_eq(hex(result.fault_address), hex(fault_address), what + ": fault address");
@@ -82,7 +84,7 @@ void check_register_case(const RegisterCase &test) {
   sim.state().scalar.write_x(1, test.lhs);
   sim.state().scalar.write_x(2, test.rhs);
   sim.state().scalar.write_x(3, 0xdeadbeef);
-  expect_step(sim.step(), StepStatus::retired, test.word);
+  expect_step(sim.step(), std::nullopt, test.word);
   const std::string what = std::string("execute ") + test.name + " (" + to_hex(test.word) + ")";
   check_eq(hex(sim.state().scalar.read_x(3)), hex(test.expected), what + ": rd");
   check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE + 4), what + ": next pc");
@@ -129,7 +131,7 @@ void test_integer_arithmetic() {
   sim.reset(CODE_BASE);
   sim.state().scalar.write_x(1, 4);
   sim.state().scalar.write_x(2, 5);
-  expect_step(sim.step(), StepStatus::retired, 0x00208033u);
+  expect_step(sim.step(), std::nullopt, 0x00208033u);
   check_eq(sim.state().scalar.read_x(0), std::uint64_t{0}, "write to x0 is discarded");
   check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE + 4), "add to x0 advances pc");
 }
@@ -145,7 +147,7 @@ void test_control_flow() {
     sim.state().scalar.write_x(1, lhs);
     sim.state().scalar.write_x(2, rhs);
     sim.state().scalar.write_x(3, 0xface);
-    expect_step(sim.step(), StepStatus::retired, word);
+    expect_step(sim.step(), std::nullopt, word);
     const std::string what = "control-flow " + to_hex(word);
     check_eq(hex(sim.state().scalar.pc), hex(expected_pc), what + ": pc");
     check_eq(hex(sim.state().scalar.read_x(3)), hex(expected_rd), what + ": rd");
@@ -166,7 +168,7 @@ void test_control_flow() {
   write_word(memory, CODE_BASE, jalr_same_reg);
   sim.reset(CODE_BASE);
   sim.state().scalar.write_x(1, 0x1015);
-  expect_step(sim.step(), StepStatus::retired, jalr_same_reg);
+  expect_step(sim.step(), std::nullopt, jalr_same_reg);
   check_eq(hex(sim.state().scalar.pc), hex(0x1014), "jalr reads old rs1 and clears bit zero");
   check_eq(hex(sim.state().scalar.read_x(1)), hex(CODE_BASE + 4), "jalr writes the link register");
 
@@ -174,8 +176,7 @@ void test_control_flow() {
   write_word(memory, CODE_BASE, jal_misaligned);
   sim.reset(CODE_BASE);
   sim.state().scalar.write_x(3, 0xface);
-  expect_step(sim.step(), StepStatus::instruction_address_misaligned, jal_misaligned,
-              CODE_BASE + 2);
+  expect_step(sim.step(), ErrorFlag::inst_misalign, jal_misaligned, CODE_BASE + 2);
   check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE), "misaligned jal leaves pc at the jump");
   check_eq(hex(sim.state().scalar.read_x(3)), hex(0xface),
            "misaligned jal does not write the link register");
@@ -185,8 +186,7 @@ void test_control_flow() {
   sim.reset(CODE_BASE);
   sim.state().scalar.write_x(1, 7);
   sim.state().scalar.write_x(2, 7);
-  expect_step(sim.step(), StepStatus::instruction_address_misaligned, branch_misaligned,
-              CODE_BASE + 2);
+  expect_step(sim.step(), ErrorFlag::inst_misalign, branch_misaligned, CODE_BASE + 2);
   check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE),
            "taken branch reports misaligned target at branch");
 
@@ -194,7 +194,7 @@ void test_control_flow() {
   write_word(memory, CODE_BASE, jalr_misaligned);
   sim.reset(CODE_BASE);
   sim.state().scalar.write_x(1, 0x1013);
-  expect_step(sim.step(), StepStatus::instruction_address_misaligned, jalr_misaligned, 0x1012);
+  expect_step(sim.step(), ErrorFlag::inst_misalign, jalr_misaligned, 0x1012);
   check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE), "misaligned jalr leaves pc unchanged");
   check_eq(hex(sim.state().scalar.read_x(1)), hex(0x1013),
            "misaligned jalr preserves aliased link/source register");
@@ -221,7 +221,7 @@ void test_loads() {
     Simulator sim(memory);
     sim.reset(CODE_BASE);
     sim.state().scalar.write_x(1, test.lhs);
-    expect_step(sim.step(), StepStatus::retired, test.word);
+    expect_step(sim.step(), std::nullopt, test.word);
     const std::string what = std::string("execute ") + test.name;
     check_eq(hex(sim.state().scalar.read_x(3)), hex(test.expected), what + ": rd");
     check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE + 4), what + ": next pc");
@@ -233,7 +233,7 @@ void test_loads() {
   Simulator sim(memory);
   sim.reset(CODE_BASE);
   sim.state().scalar.write_x(1, CODE_BASE + 0x50);
-  expect_step(sim.step(), StepStatus::load_fault, load_x0, CODE_BASE + 0x50);
+  expect_step(sim.step(), ErrorFlag::scalar_mem_fault, load_x0, CODE_BASE + 0x50);
   check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE),
            "load into x0 reports the fault at the load");
   check_eq(sim.state().scalar.read_x(0), std::uint64_t{0},
@@ -244,7 +244,7 @@ void test_loads() {
   sim.reset(CODE_BASE);
   sim.state().scalar.write_x(1, DATA_BASE);
   sim.state().scalar.write_x(3, 0xface);
-  expect_step(sim.step(), StepStatus::load_address_misaligned, misaligned, DATA_BASE + 1);
+  expect_step(sim.step(), ErrorFlag::scalar_mem_misalign, misaligned, DATA_BASE + 1);
   check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE), "misaligned load preserves pc");
   check_eq(hex(sim.state().scalar.read_x(3)), hex(0xface), "misaligned load preserves destination");
 
@@ -253,7 +253,7 @@ void test_loads() {
   sim.reset(CODE_BASE);
   sim.state().scalar.write_x(1, CODE_BASE + 0x50);
   sim.state().scalar.write_x(3, 0xface);
-  expect_step(sim.step(), StepStatus::load_fault, fault, CODE_BASE + 0x50);
+  expect_step(sim.step(), ErrorFlag::scalar_mem_fault, fault, CODE_BASE + 0x50);
   check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE), "failed load preserves pc");
   check_eq(hex(sim.state().scalar.read_x(3)), hex(0xface), "failed load preserves destination");
 }
@@ -273,7 +273,7 @@ void test_stores() {
     sim.reset(CODE_BASE);
     sim.state().scalar.write_x(1, test.lhs);
     sim.state().scalar.write_x(2, test.rhs);
-    expect_step(sim.step(), StepStatus::retired, test.word);
+    expect_step(sim.step(), std::nullopt, test.word);
     std::array<std::byte, 8> bytes{};
     check(memory.read(DATA_BASE, bytes), "read stored bytes");
     for (std::size_t index = 0; index < bytes.size(); ++index) {
@@ -293,7 +293,7 @@ void test_stores() {
   sim.reset(CODE_BASE);
   sim.state().scalar.write_x(1, DATA_BASE);
   sim.state().scalar.write_x(2, 0x12345678);
-  expect_step(sim.step(), StepStatus::store_address_misaligned, misaligned, DATA_BASE + 1);
+  expect_step(sim.step(), ErrorFlag::scalar_mem_misalign, misaligned, DATA_BASE + 1);
   check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE), "misaligned store preserves pc");
 
   const auto crossing = s(3, 0);
@@ -304,7 +304,7 @@ void test_stores() {
   sim.reset(CODE_BASE);
   sim.state().scalar.write_x(1, DATA_BASE);
   sim.state().scalar.write_x(2, 0x8877665544332211ull);
-  expect_step(sim.step(), StepStatus::store_fault, crossing, DATA_BASE);
+  expect_step(sim.step(), ErrorFlag::scalar_mem_fault, crossing, DATA_BASE);
   std::array<std::byte, 4> after{};
   check(memory.read(DATA_BASE, after), "read memory after store fault");
   check(after == marker, "crossing store fails atomically");
@@ -363,14 +363,16 @@ void test_environment_boundary() {
   Ram memory(CODE_BASE, 4);
   Simulator sim(memory);
   constexpr std::array cases{
-      std::pair{0x00000073u, StepStatus::environment_call},
-      std::pair{0x00100073u, StepStatus::breakpoint},
+      std::pair{0x00000073u, ErrorFlag::illegal_inst},
+      std::pair{0x00100073u, ErrorFlag::ebreak_stop},
   };
-  for (const auto &[word, status] : cases) {
+  for (const auto &[word, error] : cases) {
     write_word(memory, CODE_BASE, word);
     sim.reset(CODE_BASE);
     sim.state().scalar.write_x(10, 0xfeed);
-    expect_step(sim.step(), status, word);
+    expect_step(sim.step(), error, word);
+    check_eq(sim.state().host.status, tile_npu::RunStatus::fault, "fault is latched");
+    check_eq(sim.state().host.err_flags, static_cast<std::uint32_t>(error), "architectural flag");
     check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE), "environment boundary preserves pc");
     check_eq(hex(sim.state().scalar.read_x(tile_npu::monitor::EXIT_CODE_REG)), hex(0xfeed),
              "environment boundary preserves architectural state");
@@ -379,7 +381,7 @@ void test_environment_boundary() {
   constexpr std::uint32_t fence = 0x0ff0000fu;
   write_word(memory, CODE_BASE, fence);
   sim.reset(CODE_BASE);
-  expect_step(sim.step(), StepStatus::retired, fence);
+  expect_step(sim.step(), std::nullopt, fence);
   check_eq(hex(sim.state().scalar.pc), hex(CODE_BASE + 4), "fence retires with synchronous memory");
 }
 

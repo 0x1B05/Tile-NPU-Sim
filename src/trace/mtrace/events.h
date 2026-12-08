@@ -12,13 +12,13 @@
 
 namespace tile_npu {
 
-enum class TraceEndpointKind : std::uint8_t { memory, tile, acc, vec32, immediate };
+enum class TraceEndpointKind : std::uint8_t { memory, lt, acc, vec, immediate, rt, matc };
 
 enum class TraceEventType : std::uint8_t { move, compute };
 
 enum class TraceMemoryKind : std::uint8_t { none, linear, block };
 
-enum class TraceDescriptorKind : std::uint8_t { none, tm, am, vm };
+enum class TraceDescriptorKind : std::uint8_t { none, md };
 
 enum class TraceRegion : std::uint8_t { ram, serial, mmio, unknown };
 
@@ -37,11 +37,11 @@ struct TraceMemory {
   TraceRegion region = TraceRegion::ram;
   std::uint64_t addr = 0;
   std::uint32_t count = 0;
-  std::int32_t stride = 0;
+  std::uint32_t stride = 0;
   std::uint8_t elem = 0;
   std::uint8_t rows = 0;
   std::uint8_t cols = 0;
-  std::int32_t row_stride = 0;
+  std::uint32_t row_stride = 0;
   bool col_order = false;
   TraceDescriptorKind desc_kind = TraceDescriptorKind::none;
   std::uint8_t desc_index = 0;
@@ -113,45 +113,5 @@ private:
   std::uint64_t seq_ = 0;
   std::uint64_t pc_ = 0;
 };
-
-inline constexpr std::uint8_t trace_elem_bytes(DType dtype) {
-  return dtype == DType::i8 || dtype == DType::u8 ? 1 : 4;
-}
-
-inline TraceEndpoint trace_matrix_endpoint(TraceEndpointKind kind, std::uint8_t index,
-                                           const AccConfig &config, std::string_view part) {
-  const auto elem = trace_elem_bytes(config.dtype);
-  return {.kind = kind,
-          .index = index,
-          .bytes = static_cast<std::uint32_t>(config.rows) * config.cols * elem,
-          .elem = elem,
-          .dims = 2,
-          .shape = {config.rows, config.cols},
-          .part = part};
-}
-
-inline TraceEndpoint trace_matrix_endpoint(TraceEndpointKind kind, std::uint8_t index,
-                                           const TileConfig &config, std::string_view part) {
-  const auto elem = trace_elem_bytes(config.dtype);
-  return {.kind = kind,
-          .index = index,
-          .bytes = static_cast<std::uint32_t>(config.rows) * config.cols * elem,
-          .elem = elem,
-          .dims = 2,
-          .shape = {config.rows, config.cols},
-          .part = part};
-}
-
-inline TraceEndpoint trace_vector_endpoint(std::uint8_t index, const Vec32Config &config,
-                                           std::string_view part) {
-  const auto elem = trace_elem_bytes(config.dtype);
-  return {.kind = TraceEndpointKind::vec32,
-          .index = index,
-          .bytes = static_cast<std::uint32_t>(config.len) * elem,
-          .elem = elem,
-          .dims = 1,
-          .shape = {config.len, 0},
-          .part = part};
-}
 
 } // namespace tile_npu

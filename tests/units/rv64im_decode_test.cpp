@@ -167,7 +167,6 @@ TEST_CASE(rv64im_decode) {
       Case{"fence.i", 0x0000100fu, ScalarOp::fence_i, 0, 0, 0, 0},
       Case{"fence.i ignores unused fields", i(0x0f, 1, 0xfff, 31, 31), ScalarOp::fence_i, 0, 0, 0,
            0},
-      Case{"ecall", 0x00000073u, ScalarOp::ecall, 0, 0, 0, 0},
       Case{"ebreak", 0x00100073u, ScalarOp::ebreak, 0, 0, 0, 0},
   };
   check_cases(control_cases);
@@ -204,9 +203,9 @@ TEST_CASE(rv64im_decode) {
   // and reserved operand combinations are illegal on this hart.
   constexpr std::array extension_cases{
       i(0x73, 1, 0), // CSR instructions belong to Zicsr.
-      0x00200073u,   // SYSTEM encodings beyond ECALL/EBREAK.
-      0x000000f3u,   // ECALL with nonzero rd is not ECALL.
-      0x00108073u,   // EBREAK with nonzero rs1 is not EBREAK.
+      0x00000073u,   // Unsupported SYSTEM encoding.
+      0x00200073u,   0x000000f3u,
+      0x00108073u, // EBREAK with nonzero rs1 is not EBREAK.
   };
   check_illegal(extension_cases);
 }

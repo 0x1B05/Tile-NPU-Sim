@@ -1,120 +1,224 @@
 #include "decode_npu.h"
 
+#include "encoding.h"
 #include "pattern.h"
 
-#include <cstdint>
-
 namespace tile_npu {
-
-NpuDomain sel3_domain(std::uint8_t sel3) { return static_cast<NpuDomain>(sel3 >> 1); }
-
-IndexOperand decode_index(RegisterIndex raw, bool is_scalar) {
-  return is_scalar ? IndexOperand{ScalarRegister{raw}} : IndexOperand{ImmediateIndex{raw}};
-}
-
 namespace {
 
+using enum NpuDomain;
+
+std::optional<DecodedInstr> decode_ebin(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  const auto dom = static_cast<NpuDomain>(f.sel2);
+  const bool bx = f.modifier;
+  const RegisterSource rhs =
+      bx ? RegisterSource{ScalarRegister{f.src2}} : RegisterSource{NpuRegister{dom, f.src2}};
+  return DecodedNpuInstr{
+      EbinInstr{static_cast<BinaryOp>(f.funct3), {dom, f.dst}, {dom, f.src1}, rhs}};
+}
+
+std::optional<DecodedInstr> decode_bcast(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  const bool by_col = f.modifier;
+  return DecodedNpuInstr{BcastInstr{
+      static_cast<BinaryOp>(f.funct3), {acc, f.dst}, {acc, f.src1}, {vec, f.src2}, by_col}};
+}
+
+std::optional<DecodedInstr> decode_unary(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  const auto dom = static_cast<NpuDomain>(f.sel2);
+  return DecodedNpuInstr{EunInstr{static_cast<UnaryOp>(f.funct3), {dom, f.dst}, {dom, f.src1}}};
+}
+
+std::optional<DecodedInstr> decode_fma(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  const auto dom = static_cast<NpuDomain>(f.sel2);
+  return DecodedNpuInstr{FmaInstr{{dom, f.dst}, {dom, f.src1}, {dom, f.src2}, {dom, f.aux5}}};
+}
+
+std::optional<DecodedInstr> decode_mask(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  const auto fill = f.aux5;
+  if (fill >= MASK_FILLS.size()) return std::nullopt;
+  const auto dom = static_cast<NpuDomain>(f.sel2);
+  return DecodedNpuInstr{MaskInstr{
+      static_cast<MaskOp>(f.funct3), {dom, f.dst}, {dom, f.src1}, MASK_FILLS[fill], f.src2}};
+}
+
+std::optional<DecodedInstr> decode_reduce(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  const auto op = static_cast<ReduceOp>(f.funct3);
+  if (op == ReduceOp::argmax && f.dst == f.src2) return std::nullopt;
+  return DecodedNpuInstr{
+      ReduceInstr{op, {vec, f.dst}, {static_cast<NpuDomain>(f.sel2), f.src1}, {vec, f.src2}}};
+}
+
+std::optional<DecodedInstr> decode_block(std::uint32_t word) {
+  const auto f = encoding::NpuM::from(word);
+  const auto dom = static_cast<NpuDomain>(f.sel2);
+  const auto offset = f.uimm10 * default_stride(dom);
+  return DecodedNpuInstr{MemInstr{static_cast<MemOp>(f.funct3), {dom, f.dst}, offset, 0, f.base}};
+}
+
+std::optional<DecodedInstr> decode_gather(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  return DecodedNpuInstr{
+      MemInstr{MemOp::gather, {static_cast<NpuDomain>(f.sel2), f.dst}, 0, f.src2, f.src1}};
+}
+
+std::optional<DecodedInstr> decode_fill(std::uint32_t word) {
+  const auto f = encoding::NpuI::from(word);
+  return DecodedNpuInstr{FillInstr{{static_cast<NpuDomain>(f.sel2), f.dst}, f.imm16}};
+}
+
+std::optional<DecodedInstr> decode_fillx(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  return DecodedNpuInstr{
+      FillInstr{{static_cast<NpuDomain>(f.sel2), f.dst}, ScalarRegister{f.src1}}};
+}
+
+std::optional<DecodedInstr> decode_copy(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  const auto dom = static_cast<NpuDomain>(f.sel2);
+  return DecodedNpuInstr{CopyInstr{{dom, f.dst}, {dom, f.src1}}};
+}
+
+LaneIndex row_lane_index(const encoding::NpuR &f) {
+  const auto index = f.src2;
+  if (f.modifier) return ScalarRegister{index}; // IS = 1
+  return index;
+}
+
+template <RowLaneOp Op, NpuDomain Dest, NpuDomain Src>
+std::optional<DecodedInstr> decode_row_lane(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  return DecodedNpuInstr{
+      RowLaneInstr{Op, {Dest, f.dst}, NpuRegister{Src, f.src1}, row_lane_index(f)}};
+}
+
+std::optional<DecodedInstr> decode_insert_lane(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  return DecodedNpuInstr{RowLaneInstr{
+      RowLaneOp::insert_lane, {vec, f.dst}, ScalarRegister{f.src1}, row_lane_index(f)}};
+}
+
+std::optional<DecodedInstr> decode_mma(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  const bool accumulate = (f.funct3 & 1) != 0;
+  const bool vector = (f.funct3 & 2) != 0;
+  return DecodedNpuInstr{
+      MmaInstr{{matc, f.dst}, {lt, f.src1}, {rt, f.src2}, accumulate, vector, f.aux5}};
+}
+
+std::optional<DecodedInstr> decode_drain(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  const bool add = (f.funct3 & 1) != 0;
+  return DecodedNpuInstr{DrainInstr{
+      {static_cast<NpuDomain>(f.sel2), f.dst}, {matc, f.aux5}, {vec, f.src1}, {vec, f.src2}, add}};
+}
+
+template <NpuDomain Dest, NpuDomain Src>
+std::optional<DecodedInstr> decode_quant(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  return DecodedNpuInstr{QuantInstr{{Dest, f.dst}, {Src, f.src1}, {vec, f.src2}}};
+}
+
+std::optional<DecodedInstr> decode_seti(std::uint32_t word) {
+  const auto f = encoding::NpuI::from(word);
+  return NpuConfigInstr{CfgSetiInstr{static_cast<ConfigPool>(f.sel2), f.dst, f.imm16}};
+}
+
+std::optional<DecodedInstr> decode_setx(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  return NpuConfigInstr{CfgSetxInstr{static_cast<ConfigPool>(f.sel2), f.dst, f.src1, f.src2}};
+}
+
+std::optional<DecodedInstr> decode_bind(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  const auto dom = static_cast<NpuDomain>(f.sel2);
+  const auto first = f.dst;
+  const auto additional = f.src2;
+  if (static_cast<unsigned>(first) + additional >= register_count(dom)) return std::nullopt;
+  const bool memory = f.modifier;
+  return NpuConfigInstr{CfgBindInstr{{dom, first}, f.src1, additional, memory}};
+}
+
+template <SysOp Op> std::optional<DecodedInstr> decode_sys(std::uint32_t) { return SysInstr{Op}; }
+
 // clang-format off
-
-//   R3: major4 sel3 funct4 reserved4 src2 src1 dest q
-//   I:  major4 sel2 field3 imm16(4x4)  C5   q
-//   R4: major4 sel3 funct3 [21:17] src2 src1 dest q
-//   R2: major4 sel3 funct3 reserved10  S5   D5  q
-// E_BIN reads sel3 as {dom2, BX}: acc=01 reserved=10 vec32=11; 00 is reserved.
 constexpr DecodeEntry NPU_TABLE[] = {
-    {"0000 01? ???? 0000 ????? ????? ????? 00", decode_ebin},                         // acc
-    {"0000 11? ???? 0000 ????? ????? ????? 00", decode_ebin},                         // vec32
-    {"0000 ??? ???? ???? ????? ????? ????? 00", illegal}, // reserved domain or reserved4 != 0
-    // E_UNARY (R2): sel3 = {dom2, 0}; all ops are Acc/Vec32 only.
-    {"0001 ?10 ??? 0000000000 ????? ????? 00", decode_eun},                           // Acc/Vec32 ops
-    {"0001 ??? ??? ????? ????? ????? ????? 00", illegal},                             // reserved E_UNARY encodings
-    // E_CMP (R4): sel3 = {dom2, BX}, reserved5 pinned to 0; comparisons only
-    // exist on Vec32.
-    {"0010 11? ??? 00000 ????? ????? ????? 00", decode_ecmp},                         // vec32
-    {"0010 ??? ??? ????? ????? ????? ????? 00", illegal},                             // reserved E_CMP encodings
-    // E_BCAST (R3): sel3 = {0, 0, DIR}, [27:26] reserved; reserved4 pinned to 0.
-    {"0101 00? ???? 0000 ????? ????? ????? 00", decode_ebcast},
-    {"0101 ??? ???? ???? ????? ????? ????? 00", illegal},                             // reserved E_BCAST encodings
-    // E_R4 (R4): sel3 = {dom2, 0}, M5/C5 is the fourth operand (mask/addend).
-    {"0011 ??0 ??? ????? ????? ????? ????? 00", decode_er4},
-    {"0011 ??? ??? ????? ????? ????? ????? 00", illegal},                             // reserved E_R4 encodings
-    // E_MASK (R4): sel3 = {dom2, FS}; dom2 is Acc/Vec32, FS is bit 25.
-    // The handler rejects reserved funct3, illegal tril/triu domains and fill5.
-    {"0100 ?1? ??? ????? ????? ????? ????? 00", decode_emask},
-    // All assigned elementwise majors decode above; the rest is reserved.
-    {"???? ??? ???? ???? ????? ????? ????? 00", illegal},
+    // R: major4 sel3 funct3 aux5 B5 A5 D5 q. A leading zero in an Acc slot enforces a0..a15.
+    // E_BIN: BX selects a GPR for B5, which then has its full five-bit range.
+    {"0000 100 0?? 00000 0???? 0???? 0???? 00", decode_ebin},
+    {"0000 101 0?? 00000 ????? 0???? 0???? 00", decode_ebin},
+    {"0000 11? 0?? 00000 ????? ????? ????? 00", decode_ebin},
+    {"0000 100 100 00000 0???? 0???? 0???? 00", decode_ebin},
+    {"0000 101 100 00000 ????? 0???? 0???? 00", decode_ebin},
+    {"0000 11? 100 00000 ????? ????? ????? 00", decode_ebin},
+    // E_BCAST, E_UNARY, E_FMA, E_MASK
+    {"0001 00? 00? 00000 ????? 0???? 0???? 00", decode_bcast},
+    {"0001 00? 010 00000 ????? 0???? 0???? 00", decode_bcast},
+    {"0010 100 0?? 00000 00000 0???? 0???? 00", decode_unary},
+    {"0010 110 0?? 00000 00000 ????? ????? 00", decode_unary},
+    {"0010 100 100 00000 00000 0???? 0???? 00", decode_unary},
+    {"0010 110 100 00000 00000 ????? ????? 00", decode_unary},
+    {"0011 100 000 0???? 0???? 0???? 0???? 00", decode_fma},
+    {"0011 110 000 ????? ????? ????? ????? 00", decode_fma},
+    {"0100 100 00? 00??? ????? 0???? 0???? 00", decode_mask},
+    {"0100 110 000 00??? ????? ????? ????? 00", decode_mask},
+    // E_RED: B5 is zero for single-destination forms and vVal for argmax.
+    {"0101 100 00? 00000 00000 0???? ????? 00", decode_reduce},
+    {"0101 110 00? 00000 00000 ????? ????? 00", decode_reduce},
+    {"0101 100 010 00000 00000 0???? ????? 00", decode_reduce},
+    {"0101 110 010 00000 00000 ????? ????? 00", decode_reduce},
+    {"0101 100 011 00000 ????? 0???? ????? 00", decode_reduce},
+    {"0101 110 011 00000 ????? ????? ????? 00", decode_reduce},
+    {"0101 100 100 00000 00000 0???? ????? 00", decode_reduce},
 
-    // M_BLK (R2): sel3 = {dom2, 0}; S5 is the u32 gather index vector, 0 for
-    // the block forms. funct3 = {FORM, LS}: 00x block, 010 gather.
-    {"0000 ??0 000 0000000000 00000 ????? 01", decode_mblk_load},                    // block load
-    {"0000 ??0 001 0000000000 00000 ????? 01", decode_mblk_store},                   // block store
-    {"0000 ??0 010 0000000000 ????? ????? 01", decode_mblk_gather},                   // gather load
-    {"0000 ??? ??? ????? ????? ????? ????? 01", illegal},                             // reserved M_BLK encodings
-    // FILL_IMM (I format): dom2 + funct3 = 000 + imm16; other funct3 values
-    // are reserved.
-    {"0001 ?? 000 ???? ???? ???? ???? ????? 01", decode_fill},                        // fill
-    {"0001 ??? ??? ????? ????? ????? ????? 01", illegal},                             // reserved FILL_IMM encodings
-    // REG_MOVE (R2): sel3 = {dom2, 0}, funct3 = fillx/copy; 000 and 011..111
-    // are reserved.
-    {"0010 ??0 001 0000000000 ????? ????? 01", decode_fillx},                         // fillx
-    {"0010 ??0 010 0000000000 ????? ????? 01", decode_move_copy},                    // copy
-    {"0010 ??? ??? ????? ????? ????? ????? 01", illegal},                             // reserved REG_MOVE encodings
-    // ROW_LANE_MOVE (R4): major4 = 0011, sel3 = {0, 0, IS};
-    // funct3 = row insert/extract, lane insert/broadcast.
-    {"0011 00? 000 00000 ????? ????? ????? 01", decode_row_insert},                   // ainsert.row
-    {"0011 00? 001 00000 ????? ????? ????? 01", decode_row_extract},                  // aextract.row
-    {"0011 00? 011 00000 ????? ????? ????? 01", decode_lane_insert},                  // vinsert
-    {"0011 00? 100 00000 ????? ????? ????? 01", decode_lane_broadcast},               // vbroadcast
-    {"0011 ??? ??? ????? ????? ????? ????? 01", illegal},                             // reserved ROW_LANE_MOVE encodings
-    // All assigned data movement majors decode above; the rest is reserved.
-    {"???? ??? ???? ???? ????? ????? ????? 01", illegal},
+    // MEM: block forms carry uimm10, gather carries vIdx in B5.
+    {"0000 000 ?0? ?????????? ????? ????? 01",  decode_block},   // LT load/store, including transpose
+    {"0000 010 ?00 ?????????? ????? ????? 01",  decode_block},   // RT load and load.t
+    {"0000 100 00? ?????????? ????? 0???? 01",  decode_block},   // Acc load/store
+    {"0000 110 00? ?????????? ????? ????? 01",  decode_block},   // Vec load/store
+    {"0000 000 010 00000 ????? ????? ????? 01", decode_gather},  // LT
+    {"0000 110 010 00000 ????? ????? ????? 01", decode_gather},  // Vec
+    // FILL_IMM (I), REG_MOVE (R)
+    {"0001 10 000 ???????????????? 0???? 01",   decode_fill},
+    {"0001 11 000 ???????????????? ????? 01",   decode_fill},
+    {"0010 100 000 00000 00000 ????? 0???? 01", decode_fillx},
+    {"0010 110 000 00000 00000 ????? ????? 01", decode_fillx},
+    {"0010 100 001 00000 00000 0???? 0???? 01", decode_copy},
+    {"0010 110 001 00000 00000 ????? ????? 01", decode_copy},
+    // ROW_LANE_MOVE: IS selects an immediate or GPR index for each form.
+    {"0011 00? 000 00000 ????? ????? 0???? 01", decode_row_lane<RowLaneOp::insert_row, acc, vec>},
+    {"0011 00? 001 00000 ????? 0???? ????? 01", decode_row_lane<RowLaneOp::extract_row, vec, acc>},
+    {"0011 00? 010 00000 ????? ????? ????? 01", decode_insert_lane},
+    {"0011 00? 011 00000 ????? ????? ????? 01", decode_row_lane<RowLaneOp::broadcast_lane, vec, vec>},
 
-    // MMA (R4): reserved3 pinned to 0; row5 selects the Tile row for
-    // vmma.nt. One pattern, the handler maps funct3 and rejects row5 on mma.
-    {"0000 000 ??? ????? ????? ????? ????? 10", decode_mma},
-    {"0000 ??? ??? ????? ????? ????? ????? 10", illegal},                             // reserved MMA encodings
-    // major4 0011 is unassigned; the catch-all rejects it.
-    // AREDUCE argmax (R4): funct3 = 100, reserved5 pinned to 0; vVal5 in
-    // [16:12], Acc source, two Vec32 destinations.
-    {"0001 000 100 00000 ????? ????? ????? 10", decode_areduce_argmax},
-    // AREDUCE (R2): reserved3/reserved10 pinned to 0; funct3 = 000 sum,
-    // 001 max, 010 min, 011 sumsq, 101 absmax; 100 is the R4 form above.
-    {"0001 000 ??? 0000000000 ????? ????? 10", decode_areduce},
-    {"0001 ??? ??? ????? ????? ????? ????? 10", illegal},                             // reserved AREDUCE encodings
-    // VREDUCE (R2): funct3 = 000 sum, 001 max, 010 min, 011 sumsq; argmax
-    // uses the R4 two-destination variant (vVal5 in the src2 position).
-    {"0010 000 0?? 0000000000 ????? ????? 10", decode_vreduce},
-    {"0010 000 100 00000 ????? ????? ????? 10", decode_vreduce_argmax},
-    {"0010 ??? ??? ????? ????? ????? ????? 10", illegal},                             // reserved VREDUCE encodings
-    // QNT (R4): major4 = 0100; [27:25] qf3, [24:22] funct3 (FORM/QD),
-    // [21:17] vCol5, [16:12] vRow5, S5, D5. The handler checks the
-    // format, operation, and register ranges.
-    {"0100 ??? ??? ????? ????? ????? ????? 10", decode_qnt},
-    // CFG_COMPUTE_SETI / CFG_MEM_SETI (I format): the handler checks the
-    // field code against the selected config register type.
-    {"0101 ?? ??? ???? ???? ???? ???? ????? 10", decode_cfg_seti},
-    {"0110 ?? ??? ???? ???? ???? ???? ????? 10", decode_cfg_seti},
-
-    // CFG_REG (R4): funct3 000/001/010 = setx/copy/get; field5 high bits and
-    // reserved5 must be 0; copy requires field5 = 0. The handlers check
-    // setx/get field codes against the selected config register type.
-    {"0111 ??? 000 00??? ????? ????? ????? 10", decode_cfg_setx},
-    {"0111 ??? 001 00000 ????? ????? ????? 10", decode_cfg_copy},
-    {"0111 ??? 010 00??? 00000 ????? ????? 10", decode_cfg_get},
-    // setw/getw (funct3 011/100): compute configs only (CM = 0); setw
-    // carries the last destination offset N in [16:12].
-    {"0111 ??0 011 00000 ????? ????? ????? 10", decode_cfg_setw},
-    {"0111 ??0 100 00000 00000 ????? ????? 10", decode_cfg_getw},
-    {"0111 ??? ??? ????? ????? ????? ????? 10", illegal},
-
-    // SYS (Z format): one pattern pins reserved23 to 0; the handler rejects
-    // the reserved funct3 codes 100-111.
-    {"1000 ??? 00000000000000000000000 10", decode_sys},
-    {"1000 ??? ????? ????? ????? ????? ??? 10", illegal},                            // reserved SYS encodings
-
-    {"???? ??? ???? ???? ????? ????? ????? 10", illegal},                            // reserved major encodings
+    // MMA, DRAIN, QNT
+    {"0000 000 00? 00000 ????? ????? 000?? 10", decode_mma},     // MMA
+    {"0000 000 01? ????? ????? ????? 000?? 10", decode_mma},     // VMMA with row5
+    {"0001 100 00? 000?? ????? ????? 0???? 10", decode_drain},
+    {"0001 110 00? 000?? ????? ????? ????? 10", decode_drain},
+    {"0010 000 000 00000 ????? 0???? ????? 10", decode_quant<lt, acc>},
+    {"0010 000 001 00000 ????? ????? 0???? 10", decode_quant<acc, lt>},
+    // CFG_SETI, CFG_REG: MC / VC / MD in each group.
+    {"0100 00 000 000????? 000????? 00??? 10",  decode_seti},
+    {"0100 01 000 00000000000????? 00??? 10",   decode_seti},
+    {"0100 10 000 ???????????????? 00??? 10",   decode_seti},
+    {"0101 000 000 00000 ????? ????? 00??? 10", decode_setx},
+    {"0101 010 000 00000 00000 ????? 00??? 10", decode_setx},
+    {"0101 100 000 00000 00000 ????? 00??? 10", decode_setx},
+    // CFG_BIND: D5 is the first data register, A5 the slot and B5 the additional count.
+    {"0110 0?? 000 00000 ????? 00??? ????? 10", decode_bind},
+    {"0110 10? 000 00000 0???? 00??? 0???? 10", decode_bind},
+    {"0110 11? 000 00000 ????? 00??? ????? 10", decode_bind},
+    // SYS
+    {"0111 000 000 00000 00000 00000 00000 10", decode_sys<SysOp::fence_mem>},
+    {"0111 000 001 00000 00000 00000 00000 10", decode_sys<SysOp::fence_all>},
+    {"0111 000 010 00000 00000 00000 00000 10", decode_sys<SysOp::kernel_end>},
 };
-
 // clang-format on
 
 } // namespace

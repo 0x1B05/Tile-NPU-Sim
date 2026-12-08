@@ -16,6 +16,68 @@ template <unsigned Hi, unsigned Lo> constexpr std::uint32_t field(std::uint32_t 
 // quadrant, the other three hold the NPU major spaces.
 inline constexpr std::uint32_t QUADRANT_RV64IM = 0b11;
 
+// R: major4 | sel3 | funct3 | aux5 | src2 | src1 | dst | q.
+// sel3[27:25] splits into a domain/pool selector and a family-specific modifier (BX, IS, etc.).
+struct NpuR {
+  std::uint8_t major4;
+  std::uint8_t sel2;
+  bool modifier;
+  std::uint8_t funct3;
+  std::uint8_t aux5;
+  std::uint8_t src2;
+  std::uint8_t src1;
+  std::uint8_t dst;
+
+  static constexpr NpuR from(std::uint32_t word) {
+    return {static_cast<std::uint8_t>(field<31, 28>(word)),
+            static_cast<std::uint8_t>(field<27, 26>(word)),
+            static_cast<bool>(field<25, 25>(word)),
+            static_cast<std::uint8_t>(field<24, 22>(word)),
+            static_cast<std::uint8_t>(field<21, 17>(word)),
+            static_cast<std::uint8_t>(field<16, 12>(word)),
+            static_cast<std::uint8_t>(field<11, 7>(word)),
+            static_cast<std::uint8_t>(field<6, 2>(word))};
+  }
+};
+
+// M: major4 | {dom2, 0} | funct3 | uimm10 | base | dst | q.
+// Block memory encodes one domain-scaled unsigned offset across [21:12].
+struct NpuM {
+  std::uint8_t major4;
+  std::uint8_t sel2;
+  std::uint8_t funct3;
+  std::uint16_t uimm10;
+  std::uint8_t base;
+  std::uint8_t dst;
+
+  static constexpr NpuM from(std::uint32_t word) {
+    return {static_cast<std::uint8_t>(field<31, 28>(word)),
+            static_cast<std::uint8_t>(field<27, 26>(word)),
+            static_cast<std::uint8_t>(field<24, 22>(word)),
+            static_cast<std::uint16_t>(field<21, 12>(word)),
+            static_cast<std::uint8_t>(field<11, 7>(word)),
+            static_cast<std::uint8_t>(field<6, 2>(word))};
+  }
+};
+
+// I: major4 | sel2 | funct3 | imm16 | dst | q.
+// FILL_IMM and CFG_SETI use sel2[27:26] and a contiguous immediate in [22:7].
+struct NpuI {
+  std::uint8_t major4;
+  std::uint8_t sel2;
+  std::uint8_t funct3;
+  std::uint16_t imm16;
+  std::uint8_t dst;
+
+  static constexpr NpuI from(std::uint32_t word) {
+    return {static_cast<std::uint8_t>(field<31, 28>(word)),
+            static_cast<std::uint8_t>(field<27, 26>(word)),
+            static_cast<std::uint8_t>(field<25, 23>(word)),
+            static_cast<std::uint16_t>(field<22, 7>(word)),
+            static_cast<std::uint8_t>(field<6, 2>(word))};
+  }
+};
+
 struct RiscvR {
   std::uint8_t opcode;
   std::uint8_t dest;
@@ -115,81 +177,6 @@ template <unsigned ShamtBits> struct RiscvShift {
     return {static_cast<std::uint8_t>(field<11, 7>(word)),
             static_cast<std::uint8_t>(field<19, 15>(word)),
             static_cast<std::uint8_t>(field<20 + ShamtBits - 1, 20>(word))};
-  }
-};
-
-struct NpuR3 {
-  std::uint8_t major4;
-  std::uint8_t sel3;
-  std::uint8_t funct4;
-  std::uint8_t reserved4;
-  std::uint8_t src2;
-  std::uint8_t src1;
-  std::uint8_t dest;
-
-  static constexpr NpuR3 from(std::uint32_t word) {
-    return {static_cast<std::uint8_t>(field<31, 28>(word)),
-            static_cast<std::uint8_t>(field<27, 25>(word)),
-            static_cast<std::uint8_t>(field<24, 21>(word)),
-            static_cast<std::uint8_t>(field<20, 17>(word)),
-            static_cast<std::uint8_t>(field<16, 12>(word)),
-            static_cast<std::uint8_t>(field<11, 7>(word)),
-            static_cast<std::uint8_t>(field<6, 2>(word))};
-  }
-};
-
-// cfg.seti (CFG_COMPUTE_SETI / CFG_MEM_SETI): major4 sel2 field3 imm16 C5 q.
-struct NpuI {
-  std::uint8_t major4;
-  std::uint8_t sel2;
-  std::uint8_t field3;
-  std::int32_t imm; // sign-extended imm16
-  std::uint8_t dest;
-
-  static constexpr NpuI from(std::uint32_t word) {
-    return {static_cast<std::uint8_t>(field<31, 28>(word)),
-            static_cast<std::uint8_t>(field<27, 26>(word)),
-            static_cast<std::uint8_t>(field<25, 23>(word)), sign_extend<16>(field<22, 7>(word)),
-            static_cast<std::uint8_t>(field<6, 2>(word))};
-  }
-};
-
-// R4 field meanings depend on the instruction family.
-struct NpuR4 {
-  std::uint8_t major4;
-  std::uint8_t sel3;
-  std::uint8_t funct3;
-  std::uint8_t arg;  // [21:17], M5/C5 for E_R4
-  std::uint8_t src2; // [16:12]
-  std::uint8_t src1; // [11:7]
-  std::uint8_t dest; // [6:2]
-
-  static constexpr NpuR4 from(std::uint32_t word) {
-    return {static_cast<std::uint8_t>(field<31, 28>(word)),
-            static_cast<std::uint8_t>(field<27, 25>(word)),
-            static_cast<std::uint8_t>(field<24, 22>(word)),
-            static_cast<std::uint8_t>(field<21, 17>(word)),
-            static_cast<std::uint8_t>(field<16, 12>(word)),
-            static_cast<std::uint8_t>(field<11, 7>(word)),
-            static_cast<std::uint8_t>(field<6, 2>(word))};
-  }
-};
-
-// M_BLK block/gather forms (R2): sel3 = {dom2, 0}, reserved10 pinned by the
-// patterns; src2 names the u32 gather index vector (S5).
-struct NpuR2 {
-  std::uint8_t major4;
-  std::uint8_t sel3;
-  std::uint8_t funct3;
-  std::uint8_t src2; // [11:7]
-  std::uint8_t dest; // [6:2]
-
-  static constexpr NpuR2 from(std::uint32_t word) {
-    return {static_cast<std::uint8_t>(field<31, 28>(word)),
-            static_cast<std::uint8_t>(field<27, 25>(word)),
-            static_cast<std::uint8_t>(field<24, 22>(word)),
-            static_cast<std::uint8_t>(field<11, 7>(word)),
-            static_cast<std::uint8_t>(field<6, 2>(word))};
   }
 };
 

@@ -3,35 +3,28 @@
 #include "tile_npu/state.h"
 
 #include <array>
-#include <cstddef>
 #include <span>
 
 namespace tile_npu {
 
-// A non-owning view over one fixed-size physical matrix register, mapping
-// the logical coordinate (row, col) to the row-major storage offset.
-template <typename Element> class MatrixView {
-public:
-  explicit MatrixView(std::span<Element, MATRIX_ELEMENTS> storage) : storage_(storage) {}
+// Matrix registers have a fixed physical row pitch even when their active shape is smaller.
+// A Vec register uses the same addressing for its single row.
+template <typename Element, std::size_t Size> class MatrixView {
+  static_assert(Size == MATRIX_ELEMENTS || Size == VECTOR_LANES);
 
-  Element &at(std::size_t row, std::size_t col) const {
-    return storage_[row * MATRIX_EXTENT + col];
+public:
+  explicit MatrixView(std::span<Element, Size> storage) : storage_(storage) {}
+
+  std::span<Element> row(std::size_t i) const {
+    return storage_.subspan(i * MATRIX_EXTENT, MATRIX_EXTENT);
   }
 
+  Element &at(std::size_t i, std::size_t j) const { return row(i)[j]; }
+
 private:
-  std::span<Element, MATRIX_ELEMENTS> storage_;
+  std::span<Element, Size> storage_;
 };
 
-template <typename Element, std::size_t N>
-  requires(N == MATRIX_ELEMENTS)
-MatrixView<Element> matrix_view(std::array<Element, N> &reg) {
-  return MatrixView<Element>(std::span<Element, MATRIX_ELEMENTS>(reg));
-}
-
-template <typename Element, std::size_t N>
-  requires(N == MATRIX_ELEMENTS)
-MatrixView<const Element> matrix_view(const std::array<Element, N> &reg) {
-  return MatrixView<const Element>(std::span<const Element, MATRIX_ELEMENTS>(reg));
-}
+template <typename Register> auto matrix_view(Register &reg) { return MatrixView{std::span{reg}}; }
 
 } // namespace tile_npu

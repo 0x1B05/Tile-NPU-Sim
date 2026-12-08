@@ -40,12 +40,12 @@ ExecuteResult execute_load(const DecodedScalarInstr &instr, ExecContext &ctx) {
   const auto width = load_width(instr.op);
   const auto address = scalar.read_x(instr.regs.src1) + static_cast<std::uint64_t>(instr.imm);
   if (address % width != 0) {
-    return access_fault(StepStatus::load_address_misaligned, address);
+    return access_fault(ErrorFlag::scalar_mem_misalign, address);
   }
 
   std::array<std::byte, 8> bytes{};
-  if (!ctx.memory.read(address, std::span<std::byte>(bytes.data(), width))) {
-    return access_fault(StepStatus::load_fault, address);
+  if (address > U48_MAX || !ctx.memory.read(address, std::span<std::byte>(bytes.data(), width))) {
+    return access_fault(ErrorFlag::scalar_mem_fault, address);
   }
   std::uint64_t value = load_le<std::uint64_t>(std::span<const std::byte>(bytes.data(), width));
   switch (instr.op) {
@@ -55,7 +55,7 @@ ExecuteResult execute_load(const DecodedScalarInstr &instr, ExecContext &ctx) {
   default: break;
   }
   scalar.write_x(instr.regs.dest, value);
-  return {.status = StepStatus::retired};
+  return {};
 }
 
 ExecuteResult execute_store(const DecodedScalarInstr &instr, ExecContext &ctx) {
@@ -63,16 +63,17 @@ ExecuteResult execute_store(const DecodedScalarInstr &instr, ExecContext &ctx) {
   const auto width = store_width(instr.op);
   const auto address = scalar.read_x(instr.regs.src1) + static_cast<std::uint64_t>(instr.imm);
   if (address % width != 0) {
-    return access_fault(StepStatus::store_address_misaligned, address);
+    return access_fault(ErrorFlag::scalar_mem_misalign, address);
   }
 
   const auto value = scalar.read_x(instr.regs.src2);
   std::array<std::byte, 8> bytes{};
   store_le(value, std::span<std::byte>(bytes.data(), width));
-  if (!ctx.memory.write(address, std::span<const std::byte>(bytes.data(), width))) {
-    return access_fault(StepStatus::store_fault, address);
+  if (address > U48_MAX ||
+      !ctx.memory.write(address, std::span<const std::byte>(bytes.data(), width))) {
+    return access_fault(ErrorFlag::scalar_mem_fault, address);
   }
-  return {.status = StepStatus::retired};
+  return {};
 }
 
 } // namespace
@@ -96,21 +97,21 @@ ExecuteResult execute_rv64i(const DecodedScalarInstr &instr, ExecContext &ctx) {
 
   auto write = [&](std::uint64_t value) -> ExecuteResult {
     scalar.write_x(r.dest, value);
-    return {.status = StepStatus::retired};
+    return {};
   };
 
   // redirect/jump/branch share the target alignment rule; a misaligned jump
   // faults without writing the link register.
   auto redirect = [](std::uint64_t target) -> ExecuteResult {
     if (target % INSTR_BYTES != 0) {
-      return access_fault(StepStatus::instruction_address_misaligned, target);
+      return access_fault(ErrorFlag::inst_misalign, target);
     }
-    return {.status = StepStatus::retired, .redirect = target};
+    return {.redirect = target};
   };
 
   auto jump = [&](std::uint64_t target) -> ExecuteResult {
     const auto result = redirect(target);
-    if (result.status == StepStatus::retired) {
+    if (!result.error) {
       scalar.write_x(r.dest, link);
     }
     return result;
@@ -118,7 +119,7 @@ ExecuteResult execute_rv64i(const DecodedScalarInstr &instr, ExecContext &ctx) {
 
   auto branch = [&](bool taken) -> ExecuteResult {
     if (!taken) {
-      return {.status = StepStatus::retired};
+      return {};
     }
     return redirect(pc + imm);
   };
@@ -181,11 +182,10 @@ ExecuteResult execute_rv64i(const DecodedScalarInstr &instr, ExecContext &ctx) {
 
   // Stores complete synchronously, and fetch reads the same memory on every step.
   case ScalarOp::fence:
-  case ScalarOp::fence_i: return {.status = StepStatus::retired};
-  case ScalarOp::ecall:   return {.status = StepStatus::environment_call};
-  case ScalarOp::ebreak:  return {.status = StepStatus::breakpoint};
+  case ScalarOp::fence_i: return {};
+  case ScalarOp::ebreak:  return {.error = ErrorFlag::ebreak_stop};
 
-  default: return {.status = StepStatus::execution_not_implemented};
+  default: return {.error = ErrorFlag::illegal_inst};
   }
   // clang-format on
 }

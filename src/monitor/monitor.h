@@ -16,7 +16,7 @@ namespace tile_npu::monitor {
 inline constexpr std::uint64_t MEMORY_BASE = 0x80000000;
 inline constexpr std::size_t DEFAULT_MEMORY_MIB = 1024;
 
-// ebreak and kernel.end stop the guest with its exit code in a0 (x10).
+// The runner reads a0 (x10) on ebreak.
 inline constexpr std::size_t EXIT_CODE_REG = 10;
 
 // A step budget of UNLIMITED_STEPS runs until the program stops on its own;
@@ -35,7 +35,9 @@ struct DumpRange {
 };
 
 struct Options {
+#ifdef CONFIG_SDB
   bool interactive = false;
+#endif
 #ifdef CONFIG_ITRACE
   bool itrace = false;
 #endif
@@ -60,7 +62,7 @@ struct Options {
 std::optional<StepResult> npu_exec(Simulator &sim, std::uint64_t step_limit);
 
 // Human-readable description of a stopped step.
-std::string halt_message(const StepResult &result);
+std::string halt_message(const StepResult &result, const HostStatus &host);
 
 // An image argument is "path" (loaded at the entry address) or
 // "path@0xADDR" (loaded at ADDR). A dump range is "path@0xADDR:0xSIZE".
@@ -70,7 +72,5 @@ bool parse_dump_range(std::string_view arg, DumpRange &range);
 // Loads all images into one memory, then runs to a stop or, with
 // options.interactive, enters the sdb shell. Returns the process exit code.
 int run_images(const Options &options);
-
-using tile_npu::status_name;
 
 } // namespace tile_npu::monitor

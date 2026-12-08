@@ -1,79 +1,12 @@
-#include "npu.inc"
-
-# Self-checking fill/move image: programs configs and descriptors, then
-# exercises fill/fillx/copy on the tile and acc domains. Every stage
-# stores results back to memory and checks them with scalar loads. Ends with
-# ebreak: a0 = 0 pass, a0 = N identifies the failing check.
-#
-# Buffer addresses go through lla (pc-relative): the image is loaded at
-# 0x80000000, where medlow's %hi/%lo expansion would sign-extend bit 31.
-
+    .include "npu.inc"
+    .text
     .globl _start
 _start:
-    # tc0/tc1: dtype = i8 (0), rows = 2, cols = 3
-    CFG_SETI  5, 0, 0, 0, 0
-    CFG_SETI  5, 0, 1, 2, 0
-    CFG_SETI  5, 0, 2, 3, 0
-    CFG_SETI  5, 0, 0, 0, 1
-    CFG_SETI  5, 0, 1, 2, 1
-    CFG_SETI  5, 0, 2, 3, 1
-    # ac0: dtype = i32 (2), rows = 1, cols = 2
-    CFG_SETI  5, 1, 0, 2, 0
-    CFG_SETI  5, 1, 1, 1, 0
-    CFG_SETI  5, 1, 2, 2, 0
-    # tm0: base = dstbuf, row_stride = 3
-    lla       x3, dstbuf
-    CFG_REG   0, 1, 0, 0, 3, 0
-    CFG_SETI  6, 0, 1, 3, 0
-
-    # tfill t0, -3: every effective lane takes the low 8 bits (0xFD).
-    TFILL     0, -3
-    TSTORE    0
-    lla       x3, dstbuf
-    FENCE_MEM
-    lwu       x4, 0(x3)
-    li        x5, 0xFDFDFDFD
-    li        a0, 1
-    bne       x4, x5, fail
-    lhu       x4, 4(x3)
-    li        x5, 0xFDFD
-    bne       x4, x5, fail
-
-    # tfillx t1, x6 (0x7F); tcopy t0, t1 moves it across registers.
-    li        x6, 0x7F
-    TFILLX    1, 6
-    TCOPY     0, 1
-    TSTORE    0
-    lla       x3, dstbuf
-    FENCE_MEM
-    lwu       x4, 0(x3)
-    li        x5, 0x7F7F7F7F
-    li        a0, 2
-    bne       x4, x5, fail
-    lhu       x4, 4(x3)
-    li        x5, 0x7F7F
-    bne       x4, x5, fail
-
-    # afillx a0, x6: 32-bit lanes keep the low 32 bits of the scalar value.
-    li        x6, 0xCAFEF00D
-    AFILLX    0, 6
-    lla       x3, dstbuf2
-    CFG_REG   1, 1, 0, 0, 3, 0   # am0 base = dstbuf2
-    CFG_SETI  6, 1, 1, 8, 0      # am0 row_stride = 8
-    ASTORE    0
-    FENCE_MEM
-    lwu       x4, 0(x3)
-    li        a0, 3
-    bne       x4, x6, fail
-    lwu       x4, 4(x3)
-    bne       x4, x6, fail
-
-    li        a0, 0
-    ebreak
-fail:
-    ebreak
-
-    .section .data
-    .balign 4
-dstbuf:  .space 8
-dstbuf2: .space 8
+    VC_SETI 1, 2
+    BIND_CFG VEC, 30, 1, 1
+    VFILL 30, 0x7f81
+    VCOPY 31, 30
+    li t0, -1
+    AFILLX 15, X_T0
+    ACOPY 0, 15
+    KERNEL_END

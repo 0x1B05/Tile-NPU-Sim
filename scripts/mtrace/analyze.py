@@ -202,7 +202,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"instructions: {len(instructions)}, pcs: {len(pcs)}")
             print(f"endpoint bytes: {total_bytes}")
-            for kind in ("mem", "tile", "acc", "vec32", "imm"):
+            for kind in (("mem", "lt", "rt", "acc", "vec", "matc", "imm") if trace.header.version >= 3
+                         else ("mem", "tile", "acc", "vec32", "imm")):
                 if kind_counts[kind]:
                     print(f"  {kind:<6} {kind_counts[kind]:>10} endpoints  {kind_bytes[kind]:>14} bytes")
             if pattern_counts:

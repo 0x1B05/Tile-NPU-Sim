@@ -100,11 +100,11 @@ TraceMemory read_memory(Cursor &cursor, std::uint64_t &prev_addr) {
   memory.elem = cursor.u8();
   if (memory.kind == TraceMemoryKind::linear) {
     memory.count = static_cast<std::uint32_t>(cursor.varint());
-    memory.stride = static_cast<std::int32_t>(cursor.svarint());
+    memory.stride = static_cast<std::uint32_t>(cursor.svarint());
   } else if (memory.kind == TraceMemoryKind::block) {
     memory.rows = cursor.u8();
     memory.cols = cursor.u8();
-    memory.row_stride = static_cast<std::int32_t>(cursor.svarint());
+    memory.row_stride = static_cast<std::uint32_t>(cursor.svarint());
   }
   return memory;
 }
@@ -141,7 +141,7 @@ TraceEvent read_event(Cursor &cursor, const std::unordered_map<std::uint64_t, st
 
 TraceEndpoint tile_endpoint(std::uint8_t index, std::uint32_t bytes, std::string_view part) {
   TraceEndpoint endpoint;
-  endpoint.kind = TraceEndpointKind::tile;
+  endpoint.kind = TraceEndpointKind::lt;
   endpoint.index = index;
   endpoint.bytes = bytes;
   endpoint.elem = 1;
@@ -162,7 +162,7 @@ TEST_CASE(mtrace_writer_roundtrip) {
   load.type = TraceEventType::move;
   load.instr = 5;
   load.pc = 0x80000010;
-  load.op = "tload";
+  load.op = "ltload";
   load.src[0] = {.kind = TraceEndpointKind::memory, .bytes = 4, .elem = 1};
   load.src_count = 1;
   load.dst[0] = tile_endpoint(0, 4, "dst");
@@ -174,7 +174,7 @@ TEST_CASE(mtrace_writer_roundtrip) {
   load.mem.rows = 2;
   load.mem.cols = 2;
   load.mem.row_stride = 2;
-  load.mem.desc_kind = TraceDescriptorKind::tm;
+  load.mem.desc_kind = TraceDescriptorKind::md;
   load.mem.desc_index = 0;
   writer(load);
 
@@ -185,8 +185,9 @@ TEST_CASE(mtrace_writer_roundtrip) {
   mma.op = "mma.nt.zero";
   mma.src[0] = tile_endpoint(1, 4, "a");
   mma.src[1] = tile_endpoint(2, 4, "b");
+  mma.src[1].kind = TraceEndpointKind::rt;
   mma.src_count = 2;
-  mma.dst[0].kind = TraceEndpointKind::acc;
+  mma.dst[0].kind = TraceEndpointKind::matc;
   mma.dst[0].index = 0;
   mma.dst[0].bytes = 16;
   mma.dst[0].elem = 4;
@@ -202,7 +203,7 @@ TEST_CASE(mtrace_writer_roundtrip) {
   store.instr = 7;
   store.pc = 0x80000018;
   store.op = "vstore";
-  store.src[0].kind = TraceEndpointKind::vec32;
+  store.src[0].kind = TraceEndpointKind::vec;
   store.src[0].index = 3;
   store.src[0].bytes = 8;
   store.src[0].elem = 4;
@@ -218,7 +219,7 @@ TEST_CASE(mtrace_writer_roundtrip) {
   store.mem.elem = 4;
   store.mem.count = 2;
   store.mem.stride = 4;
-  store.mem.desc_kind = TraceDescriptorKind::vm;
+  store.mem.desc_kind = TraceDescriptorKind::md;
   store.mem.desc_index = 3;
   writer(store);
   writer.finish();
@@ -226,7 +227,7 @@ TEST_CASE(mtrace_writer_roundtrip) {
   const auto data = out.str();
   Cursor cursor(data);
   check(cursor.take(4) == "MTRB", "magic");
-  check_eq(cursor.u16(), std::uint16_t{2}, "version");
+  check_eq(cursor.u16(), std::uint16_t{3}, "version");
   check_eq(cursor.u16(), std::uint16_t{1}, "flags");
   check_eq(cursor.u32(), std::uint32_t{16}, "header size");
   check_eq(cursor.u32(), std::uint32_t{0}, "reserved");
@@ -265,15 +266,15 @@ TEST_CASE(mtrace_writer_roundtrip) {
   check_eq(events.size(), std::size_t{3}, "event count");
 
   check_eq(events[0].type, TraceEventType::move, "load type");
-  check(events[0].op == "tload", "load op");
+  check(events[0].op == "ltload", "load op");
   check_eq(events[0].instr, std::uint64_t{5}, "load instruction");
   check_eq(events[0].src_count, std::uint8_t{1}, "load source count");
   check_eq(events[0].dst_count, std::uint8_t{1}, "load destination count");
-  check_eq(events[0].dst[0].kind, TraceEndpointKind::tile, "load dst kind");
+  check_eq(events[0].dst[0].kind, TraceEndpointKind::lt, "load dst kind");
   check_eq(events[0].dst[0].index, std::uint8_t{0}, "load dst index");
   check_eq(events[0].mem.kind, TraceMemoryKind::block, "load block pattern");
   check_eq(events[0].mem.addr, std::uint64_t{0x81000000}, "load address");
-  check_eq(events[0].mem.row_stride, std::int32_t{2}, "load row stride");
+  check_eq(events[0].mem.row_stride, std::uint32_t{2}, "load row stride");
   check_eq(events[0].mem.desc_index, std::uint8_t{0}, "load descriptor");
 
   check_eq(events[1].type, TraceEventType::compute, "mma type");
@@ -281,14 +282,14 @@ TEST_CASE(mtrace_writer_roundtrip) {
   check_eq(events[1].instr, std::uint64_t{6}, "mma instruction delta");
   check_eq(events[1].pc, std::uint64_t{0x80000014}, "mma pc delta");
   check_eq(events[1].src_count, std::uint8_t{2}, "mma source count");
-  check_eq(events[1].dst[0].kind, TraceEndpointKind::acc, "mma dst kind");
+  check_eq(events[1].dst[0].kind, TraceEndpointKind::matc, "mma dst kind");
   check_eq(events[1].macs, std::uint32_t{12}, "mma macs");
 
   check(events[2].op == "vstore", "store op");
   check_eq(events[2].mem.kind, TraceMemoryKind::linear, "store linear pattern");
   check_eq(events[2].mem.addr, std::uint64_t{0x80000000}, "store address delta");
   check_eq(events[2].mem.count, std::uint32_t{2}, "store count");
-  check_eq(events[2].mem.stride, std::int32_t{4}, "store stride");
+  check_eq(events[2].mem.stride, std::uint32_t{4}, "store stride");
   check_eq(events[2].mem.desc_index, std::uint8_t{3}, "store descriptor");
 }
 

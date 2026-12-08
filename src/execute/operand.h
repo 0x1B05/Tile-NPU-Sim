@@ -1,41 +1,27 @@
 #pragma once
-
-#include "execute.h"
-#include "utils/common.h"
-
-#include <cstddef>
-#include <cstdint>
-#include <variant>
+#include "config.h"
+#include "matrix_view.h"
 
 namespace tile_npu {
 
-// Resolves an IndexOperand: imm or the named Scalar reg's value.
-inline std::uint64_t resolve_index(const IndexOperand &index, const State &state) {
-  return std::visit(
-      Overloaded{[](ImmediateIndex imm) { return static_cast<std::uint64_t>(imm.value); },
-                 [&state](ScalarRegister reg) { return state.scalar.read_x(reg.index); }},
-      index);
+inline std::uint64_t lane_index(LaneIndex index, const ScalarState &state) {
+  if (const auto *x = std::get_if<ScalarRegister>(&index)) return state.read_x(x->index);
+  return std::get<std::uint8_t>(index);
 }
 
-template <typename Element> Element scalar_operand(const State &state, ScalarRegister reg) {
-  return static_cast<Element>(state.scalar.read_x(reg.index));
+template <typename Fn> void for_elements(Shape shape, Fn fn) {
+  for (unsigned i = 0; i < shape.rows; ++i)
+    for (unsigned j = 0; j < shape.cols; ++j)
+      fn(i, j);
 }
 
-// Resolves src2 into an element accessor by storage offset for fn: a
-// register source reads the same offset of the source register, a scalar
-// source broadcasts one value to every element.
-template <typename Regs, typename Fn>
-ExecuteResult with_src2(const NpuOperand &src2, const State &state, const Regs &regs, Fn fn) {
-  using Element = typename Regs::value_type::value_type;
-  return std::visit(Overloaded{[&](NpuRegister rhs) {
-                                 const auto &reg = regs[rhs.index];
-                                 return fn([&reg](std::size_t offset) { return reg[offset]; });
-                               },
-                               [&](ScalarRegister reg) {
-                                 const auto value = scalar_operand<Element>(state, reg);
-                                 return fn([value](std::size_t) { return value; });
-                               }},
-                    src2);
+template <typename S> auto &word(S &state, NpuRegister reg, unsigned row, unsigned col) {
+  if (reg.domain == NpuDomain::vec) return state.v[reg.index].data[col];
+  return matrix_view(state.a[reg.index].data).at(row, col);
 }
 
+template <typename Fn> void write_elements(State &state, NpuRegister dest, Fn value) {
+  for_elements(bound_shape(state, dest),
+               [&](unsigned i, unsigned j) { word(state, dest, i, j) = value(i, j); });
+}
 } // namespace tile_npu

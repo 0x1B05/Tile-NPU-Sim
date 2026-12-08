@@ -49,6 +49,7 @@ target("sim_core", function()
 	end
 	if trace_mode == "itrace" or trace_mode == "all" then
 		add_defines("CONFIG_ITRACE", { public = true })
+		add_files("src/trace/itrace/disasm.cpp")
 	end
 	if trace_mode == "mtrace" or trace_mode == "all" then
 		add_defines("CONFIG_MTRACE", { public = true })
@@ -83,7 +84,7 @@ target("sim", function()
 		add_defines("CONFIG_SDB")
 	end
 	if trace_mode == "itrace" or trace_mode == "all" then
-		add_files("src/trace/itrace/disasm.cpp", "src/trace/itrace/itrace_writer.cpp")
+		add_files("src/trace/itrace/itrace_writer.cpp")
 	end
 end)
 

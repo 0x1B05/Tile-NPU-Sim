@@ -8,7 +8,7 @@
 #include "trace/mtrace/events.h"
 #endif
 #include "tile_npu/platform/address_space.h"
-#include "tile_npu/state.h"
+#include "tile_npu/step.h"
 
 #include <cstdint>
 #include <functional>
@@ -18,70 +18,10 @@
 
 namespace tile_npu {
 
-// The step pipeline's status vocabulary, shared by the public Simulator API
-// and the execution layer below it. Values are grouped by the pipeline stage
-// that produces them; every stop other than `retired` ends Simulator::step()
-// at the current pc.
-enum class StepStatus {
-  retired,
-
-  // fetch
-  fetch_fault,
-  // A jump/branch to a non-4-aligned target reports against the redirecting
-  // instruction, mirroring RISC-V's misaligned-target exception.
-  instruction_address_misaligned,
-
-  // decode
-  illegal_instruction,
-
-  // execute
-  execution_not_implemented, // decoded, but this op has no executor path yet
-  invalid_configuration,     // dynamic dtype/shape/descriptor violation
-  load_address_misaligned,
-  store_address_misaligned,
-  load_fault,
-  store_fault,
-
-  // stop requests from the executed instruction
-  environment_call,
-  breakpoint,
-  kernel_end,
-};
-
-struct StepResult {
-  StepStatus status;
-  std::uint64_t pc;
-  std::optional<std::uint32_t> instr = std::nullopt;
-  std::optional<std::uint64_t> fault_address = std::nullopt;
-};
-
-inline std::string_view status_name(StepStatus status) {
-  // clang-format off
-  using enum StepStatus;
-  switch (status) {
-  case retired:                         return "retired";
-  case execution_not_implemented:       return "execution_not_implemented";
-  case illegal_instruction:             return "illegal_instruction";
-  case invalid_configuration:           return "invalid_configuration";
-  case fetch_fault:                     return "fetch_fault";
-  case instruction_address_misaligned:  return "instruction_address_misaligned";
-  case load_address_misaligned:         return "load_address_misaligned";
-  case store_address_misaligned:        return "store_address_misaligned";
-  case load_fault:                      return "load_fault";
-  case store_fault:                     return "store_fault";
-  case environment_call:                return "environment_call";
-  case breakpoint:                      return "breakpoint";
-  case kernel_end:                      return "kernel_end";
-  default:                              return "unknown";
-  }
-  // clang-format on
-}
-
 #ifdef CONFIG_ITRACE
 // Called after execution for each fetched instruction in the ITRACE PC window.
 using ItraceCallback =
-    std::function<void(std::uint64_t pc, std::uint32_t instr,
-                       const std::optional<DecodedInstr> &decoded, StepStatus status)>;
+    std::function<void(const StepResult &result, const std::optional<DecodedInstr> &decoded)>;
 #endif
 
 class Simulator {
@@ -92,8 +32,8 @@ public:
 
   const State &state() const { return state_; }
 
-  // The entry pc must be 4-byte aligned; alignment then holds by construction
-  // because redirect targets are validated during execution.
+  // Reset to IDLE, or start a fresh kernel at entry_pc. Both preserve platform memory.
+  void reset();
   void reset(std::uint64_t entry_pc);
   StepResult step();
 
@@ -122,6 +62,8 @@ public:
 private:
   AddressSpace &memory_;
   State state_{};
+  std::optional<StepResult> halt_;
+  StepResult halt(StepResult result);
 #ifdef CONFIG_ITRACE
   ItraceCallback itrace_callback_;
   trace::TraceWindow itrace_window_;

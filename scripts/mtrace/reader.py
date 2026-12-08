@@ -13,10 +13,11 @@ from pathlib import Path
 from typing import BinaryIO, Iterator
 
 MAGIC = b"MTRB"
-VERSION = 2
+VERSION = 3
 HEADER_SIZE = 16
 
-_KINDS = ("mem", "tile", "acc", "vec32", "imm")
+_LEGACY_KINDS = ("mem", "tile", "acc", "vec32", "imm")
+_KINDS = ("mem", "lt", "acc", "vec", "imm", "rt", "matc")
 _PATTERNS = ("none", "linear", "block")
 _REGIONS = ("ram", "serial", "mmio", "unknown")
 _DESCRIPTORS = ("", "tm", "am", "vm")
@@ -156,7 +157,7 @@ class TraceReader:
         )
         if magic != MAGIC:
             raise ValueError(f"{self.path}: bad MTRB magic {magic!r}")
-        if version not in (1, VERSION):
+        if version not in (1, 2, VERSION):
             raise ValueError(f"{self.path}: unsupported MTRB version {version}")
         if header_size != HEADER_SIZE:
             raise ValueError(f"{self.path}: unsupported MTRB header size {header_size}")
@@ -204,7 +205,8 @@ class TraceReader:
 
     def _read_endpoint(self, cursor: _Cursor) -> Endpoint:
         kind_index = cursor.u8()
-        kind = _KINDS[kind_index & 0x7]
+        kinds = _KINDS if self.header.version >= 3 else _LEGACY_KINDS
+        kind = kinds[kind_index & 0x7]
         index = (kind_index >> 3) & 0x1F
         size = cursor.varint()
         elem = cursor.u8()
@@ -224,7 +226,8 @@ class TraceReader:
         flags = cursor.u8()
         pattern_code = flags & 0x3
         region = _REGIONS[(flags >> 2) & 0x3]
-        descriptor = _DESCRIPTORS[(flags >> 4) & 0x3]
+        descriptors = ("", "md") if self.header.version >= 3 else _DESCRIPTORS
+        descriptor = descriptors[(flags >> 4) & 0x3]
         order = "col" if flags & 0x40 else "row"
         desc_index = cursor.u8() & 0x1F
         addr = self._prev_addr + cursor.svarint()

@@ -1,116 +1,96 @@
 #pragma once
 
+#include "tile_npu/constants.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace tile_npu {
 
-inline constexpr std::size_t MATRIX_EXTENT = 32;
-inline constexpr std::size_t MATRIX_ELEMENTS = MATRIX_EXTENT * MATRIX_EXTENT;
-inline constexpr std::size_t VECTOR_LANES = 32;
-inline constexpr std::size_t TILE_REGISTERS = 32;
-inline constexpr std::size_t ACC_REGISTERS = 16;
-inline constexpr std::size_t VECTOR_REGISTERS = 32;
-inline constexpr std::size_t SCALAR_REGISTERS = 32;
-
-// Fixed-width 32-bit instructions (no RVC): the byte size of one
-// instruction word.
-inline constexpr std::uint64_t INSTR_BYTES = 4;
-
 using Tile = std::array<std::uint8_t, MATRIX_ELEMENTS>;
 using Acc = std::array<std::uint32_t, MATRIX_ELEMENTS>;
-using Vec32 = std::array<std::uint32_t, VECTOR_LANES>;
+using Vec = std::array<std::uint32_t, VECTOR_LANES>;
 
-// The numeric values match the dtype codes in the ISA configuration registers.
-enum class DType : std::uint8_t { i8 = 0, u8 = 1, i32 = 2, u32 = 3, f32 = 4 };
-enum class Layout : std::uint8_t { row_major = 0, count };
-
-struct TileConfig {
-  DType dtype = DType::i8;
-  std::uint8_t rows = 0;
-  std::uint8_t cols = 0;
-  Layout layout = Layout::row_major;
+struct MatrixConfig {
+  std::uint8_t max_row = 31;
+  std::uint8_t max_col = 31;
 };
 
-struct AccConfig {
-  DType dtype = DType::i32;
-  std::uint8_t rows = 0;
-  std::uint8_t cols = 0;
-  Layout layout = Layout::row_major;
+struct VectorConfig {
+  std::uint8_t max_idx = 31;
 };
 
-struct Vec32Config {
-  DType dtype = DType::i32;
-  std::uint8_t len = 0;
+struct MemoryDescriptor {
+  std::uint32_t stride_bytes = 0;
 };
 
-struct TileDescriptor {
-  std::uint64_t base_addr = 0;
-  std::int32_t row_stride_bytes = 0;
-  std::uint8_t transform = 0;
-  std::uint8_t flags = 0;
+struct RegisterBinding {
+  std::uint8_t cfg_id = 0;
+  std::uint8_t md_id = 0;
 };
 
-struct AccDescriptor {
-  std::uint64_t base_addr = 0;
-  std::int32_t row_stride_bytes = 0;
-  std::uint8_t flags = 0;
+template <typename Storage> struct BoundRegister {
+  Storage data{};
+  RegisterBinding binding{};
 };
 
-struct VectorDescriptor {
-  std::uint64_t base_addr = 0;
-  std::int32_t stride_bytes = 0;
-  std::uint8_t flags = 0;
+struct MatC {
+  // Raw two's-complement i32 bits, allowing unsigned wraparound arithmetic.
+  Acc data{};
+  MatrixConfig bounds{};
+  bool valid = false;
 };
-
-// The matrix inc_mode values (TM/AM flags[1:0] in the manual)
-enum class MatrixIncMode : std::uint8_t { off = 0, row = 1, col = 2, count };
-
-// The vector increment-enable values (VM flags[0] in the manual).
-enum class VectorIncMode : std::uint8_t { off = 0, on = 1, count };
-
-// The TM transform values: 0 = normal, 1 = transpose.
-enum class DescriptorTransform : std::uint8_t { normal = 0, transpose = 1, count };
-
-// Descriptor flags bit layout: a matrix descriptor holds the post-access
-// increment mode in the low two bits, a vector descriptor a single
-// increment-enable bit.
-inline constexpr std::uint8_t MATRIX_INC_MODE_MASK = 0x3u;
-inline constexpr std::uint8_t VECTOR_INC_ENABLE_MASK = 0x1u;
-
-inline constexpr std::uint64_t U48_MAX = 0xffffffffffff;
 
 class ScalarState {
 public:
   std::uint64_t pc = 0;
 
-  std::uint64_t read_x(std::size_t index) const { return index == 0 ? 0 : x_.at(index); }
+  std::uint64_t read_x(std::size_t index) const { return x_.at(index); }
 
-  void write_x(std::size_t index, std::uint64_t value) {
-    if (index != 0) {
-      x_.at(index) = value;
-    }
-  }
+  void write_x(std::size_t index, std::uint64_t value) { x_.at(index) = index == 0 ? 0 : value; }
 
 private:
-  std::array<std::uint64_t, SCALAR_REGISTERS> x_{};
+  std::array<std::uint64_t, NUM_SCALAR_REGS> x_{};
+};
+
+enum class RunStatus { idle, running, done, fault };
+
+enum class ErrorFlag : std::uint32_t {
+  inst_misalign = 1u << 0,
+  inst_fault = 1u << 1,
+  illegal_inst = 1u << 2,
+  scalar_mem_misalign = 1u << 3,
+  scalar_mem_fault = 1u << 4,
+  ebreak_stop = 1u << 5,
+  cfg_value_err = 1u << 8,
+  cfg_usage_err = 1u << 9,
+  npu_mem_misalign = 1u << 10,
+  npu_mem_fault = 1u << 16,
+  mxu_err = 1u << 17,
+};
+
+struct HostStatus {
+  RunStatus status = RunStatus::idle;
+  std::uint32_t err_flags = 0;
+  // Presence matters internally: address zero is a valid first report.
+  std::optional<std::uint64_t> err_pc;
+  std::optional<std::uint64_t> err_addr;
 };
 
 struct State {
   ScalarState scalar{};
+  std::array<BoundRegister<Tile>, NUM_LT> lt{};
+  std::array<BoundRegister<Tile>, NUM_RT> rt{};
+  std::array<BoundRegister<Acc>, NUM_ACC> a{};
+  std::array<BoundRegister<Vec>, NUM_VEC> v{};
+  std::array<MatC, NUM_MATC> c{};
 
-  std::array<Tile, TILE_REGISTERS> t{};
-  std::array<Acc, ACC_REGISTERS> a{};
-  std::array<Vec32, VECTOR_REGISTERS> v{};
-
-  std::array<TileConfig, TILE_REGISTERS> tc{};
-  std::array<AccConfig, ACC_REGISTERS> ac{};
-  std::array<Vec32Config, VECTOR_REGISTERS> vc{};
-
-  std::array<TileDescriptor, TILE_REGISTERS> tm{};
-  std::array<AccDescriptor, ACC_REGISTERS> am{};
-  std::array<VectorDescriptor, VECTOR_REGISTERS> vm{};
+  std::array<MatrixConfig, NUM_CONFIG_REGS> mc{};
+  std::array<VectorConfig, NUM_CONFIG_REGS> vc{};
+  std::array<MemoryDescriptor, NUM_CONFIG_REGS> md{};
+  HostStatus host{};
 };
 
 } // namespace tile_npu

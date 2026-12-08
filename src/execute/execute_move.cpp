@@ -1,62 +1,44 @@
 #include "execute.h"
-
-#include "config_check.h"
-#include "domain.h"
+#include "operand.h"
 #include "utils/common.h"
-
-#include <bit>
-#include <cstddef>
-#include <cstdint>
-#include <type_traits>
-#include <variant>
+#include <algorithm>
 
 namespace tile_npu {
-namespace {
-
-std::uint32_t fill_value(const FillInstr &instr, const State &state, DType dtype) {
-  return std::visit(Overloaded{[dtype](FillImm16 imm) {
-                                 // BF16 occupies the high half of an f32 bit pattern; integer
-                                 // destinations use the sign-extended imm16.
-                                 return dtype == DType::f32
-                                            ? std::uint32_t{imm.bits} << 16
-                                            : static_cast<std::uint32_t>(
-                                                  std::bit_cast<std::int16_t>(imm.bits));
-                               },
-                               [&state](ScalarRegister reg) {
-                                 return static_cast<std::uint32_t>(state.scalar.read_x(reg.index));
-                               }},
-                    instr.value);
+void execute(const RowLaneInstr &op, State &state) {
+  const auto d = bound_shape(state, op.dest);
+  const auto index = static_cast<unsigned>(lane_index(op.index, state.scalar));
+  switch (op.op) {
+  case RowLaneOp::insert_row:
+    for (unsigned j = 0; j < d.cols; ++j)
+      word(state, op.dest, index, j) = word(state, std::get<NpuRegister>(op.src), 0, j);
+    break;
+  case RowLaneOp::extract_row:
+    for (unsigned j = 0; j < d.cols; ++j)
+      word(state, op.dest, 0, j) = word(state, std::get<NpuRegister>(op.src), index, j);
+    break;
+  case RowLaneOp::insert_lane:
+    word(state, op.dest, 0, index) = state.scalar.read_x(std::get<ScalarRegister>(op.src).index);
+    break;
+  case RowLaneOp::broadcast_lane: {
+    const auto value = word(state, std::get<NpuRegister>(op.src), 0, index);
+    std::fill_n(state.v[op.dest.index].data.begin(), d.cols, value);
+    break;
+  }
+  }
 }
 
-} // namespace
-
-ExecuteResult execute(const FillInstr &instr, State &state) {
-  return with_domain<NpuDomain::tile, NpuDomain::acc, NpuDomain::vec32>(
-      state, instr.dest.domain, [&](auto &regs, const auto &configs) -> ExecuteResult {
-        const auto &config = configs[instr.dest.index];
-        if (!valid_domain_config(config)) return config_error();
-        auto &dst = regs[instr.dest.index];
-        using Element = std::remove_reference_t<decltype(dst[0])>;
-        const auto value = static_cast<Element>(fill_value(instr, state, config.dtype));
-        for_each_idx(config, [&](std::size_t n) { dst[n] = value; });
-        return {.status = StepStatus::retired};
-      });
+void execute(const FillInstr &op, State &state) {
+  const auto bits =
+      std::visit(Overloaded{[&](ScalarRegister x) {
+                              return static_cast<std::uint32_t>(state.scalar.read_x(x.index));
+                            },
+                            [](std::uint16_t bf16) { return std::uint32_t{bf16} << 16; }},
+                 op.source);
+  write_elements(state, op.dest, [bits](unsigned, unsigned) { return bits; });
 }
 
-ExecuteResult execute(const MoveInstr &instr, State &state) {
-  return with_domain<NpuDomain::tile, NpuDomain::acc, NpuDomain::vec32>(
-      state, instr.dest.domain, [&](auto &regs, const auto &configs) -> ExecuteResult {
-        const auto &dst_config = configs[instr.dest.index];
-        const auto &src_config = configs[instr.src.index];
-        if (!valid_domain_config(dst_config) || !valid_domain_config(src_config) ||
-            !configs_match(dst_config, src_config)) {
-          return config_error();
-        }
-        auto &dst = regs[instr.dest.index];
-        const auto &src = regs[instr.src.index];
-        for_each_idx(dst_config, [&](std::size_t n) { dst[n] = src[n]; });
-        return {.status = StepStatus::retired};
-      });
+void execute(const CopyInstr &op, State &state) {
+  write_elements(state, op.dest, [&](unsigned i, unsigned j) { return word(state, op.src, i, j); });
 }
 
 } // namespace tile_npu

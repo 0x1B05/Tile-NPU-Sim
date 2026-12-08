@@ -1,133 +1,32 @@
-#include "npu.inc"
-
-# Self-checking M_BLK image: programs configs and descriptors with
-# cfg.seti/cfg.setx, then exercises block load/store, a transposed tload,
-# and a gather through a u32 index vector loaded from memory. Every stage
-# stores results back to memory
-# and checks them with scalar loads; the descriptor auto-increment is read
-# back with cfg.get. Ends with ebreak: a0 = 0 pass, a0 = N identifies the
-# failing check.
-#
-# Buffer addresses go through lla (pc-relative): the image is loaded at
-# 0x80000000, where medlow's %hi/%lo expansion would sign-extend bit 31.
-
+    .include "npu.inc"
+    .text
     .globl _start
 _start:
-    # tc0..tc2: dtype = i8 (0), rows = 2, cols = 2
-    CFG_SETI  5, 0, 0, 0, 0
-    CFG_SETI  5, 0, 1, 2, 0
-    CFG_SETI  5, 0, 2, 2, 0
-    CFG_SETI  5, 0, 0, 0, 1
-    CFG_SETI  5, 0, 1, 2, 1
-    CFG_SETI  5, 0, 2, 2, 1
-    CFG_SETI  5, 0, 0, 0, 2
-    CFG_SETI  5, 0, 1, 2, 2
-    CFG_SETI  5, 0, 2, 2, 2
-    # vc2: dtype = u32 (3), len = 2 (gather index vector)
-    CFG_SETI  5, 2, 0, 3, 2
-    CFG_SETI  5, 2, 1, 2, 2
-    # tm0: base = srcbuf, row_stride = 2
-    lla       x3, srcbuf
-    CFG_REG   0, 1, 0, 0, 3, 0
-    CFG_SETI  6, 0, 1, 2, 0
-    # tm2: base = gthbuf, row_stride = 2
-    lla       x3, gthbuf
-    CFG_REG   0, 1, 0, 0, 3, 2
-    CFG_SETI  6, 0, 1, 2, 2
-    # vm2: base = idxbuf, stride = 4
-    lla       x3, idxbuf
-    CFG_REG   2, 1, 0, 0, 3, 2
-    CFG_SETI  6, 2, 1, 4, 2
-
-    # Block round trip: tload t0 from srcbuf, tstore t0 to dstbuf.
-    TLOAD     0
-    lla       x3, dstbuf
-    CFG_REG   0, 1, 0, 0, 3, 0
-    TSTORE    0
+    MC_SETI 1, 1, 1
+    VC_SETI 1, 1
+    BIND_CFG LT, 31, 1
+    BIND_CFG RT, 31, 1
+    BIND_CFG VEC, 0, 1, 1
+    MD_SETI 2, 4
+    BIND_MEM LT, 31, 2
+    BIND_MEM RT, 31, 2
+    la t0, words
+    RTLOAD_T 31, X_T0
+    li t1, 1
+    VINSERT 0, X_T1, 0
+    VINSERT 0, X_ZERO, 1
+    LTLOAD_GATHER 31, X_T0, 0
+    VLOAD_GATHER 0, X_T0, 0
+    la t0, scratch
+    LTSTORE_T 31, X_T0, 32
+    VSTORE 0, X_T0, 4
     FENCE_MEM
-    lw        x4, 0(x3)
-    li        x5, 0x04030201  # bytes {1, 2, 3, 4}
-    li        a0, 1
-    bne       x4, x5, fail
+    lw a1, 4(t0)
+    lbu a2, 33(t0)
+    KERNEL_END
 
-    # Transposed tload: transform = 1 swaps the address indices.
-    CFG_SETI  6, 0, CF_TRANSFORM, 1, 0
-    lla       x3, srcbuf
-    CFG_REG   0, 1, 0, 0, 3, 0
-    TLOAD     0
-    CFG_SETI  6, 0, CF_TRANSFORM, 0, 0
-    lla       x3, dstbuf
-    CFG_REG   0, 1, 0, 0, 3, 0
-    TSTORE    0
-    FENCE_MEM
-    lw        x4, 0(x3)
-    li        x5, 0x04020301  # bytes {1, 3, 2, 4}
-    li        a0, 2
-    bne       x4, x5, fail
-
-    # Ordinary load and gather share tm2 unchanged. Copy the ordinary
-    # result to t0, whose descriptor already points at dstbuf.
-    TLOAD     2
-    TCOPY     0, 2
-    TSTORE    0
-    lla       x3, dstbuf
-    FENCE_MEM
-    lw        x4, 0(x3)
-    li        x5, 0x281e140a  # bytes {10, 20, 30, 40}
-    li        a0, 3
-    bne       x4, x5, fail
-
-    # Gather: vload v2 = {1, 0}, then tload.gather t2, v2 picks rows
-    # {base + 2} = {30, 40} and {base + 0} = {10, 20} from gthbuf.
-    VLOAD     2
-    TGATHER   2, 2
-    lla       x3, gthdst
-    CFG_REG   0, 1, 0, 0, 3, 2
-    TSTORE    2
-    FENCE_MEM
-    lw        x4, 0(x3)
-    li        x5, 0x140a281e  # bytes {30, 40, 10, 20}
-    li        a0, 4
-    bne       x4, x5, fail
-
-    # Negative row stride: base = gthbuf + 2, row_stride = -2.
-    # Indices {1, 0} select {10, 20} and {30, 40}.
-    lla       x3, gthbuf + 2
-    CFG_REG   0, 1, 0, 0, 3, 2
-    CFG_SETI  6, 0, 1, -2, 2
-    VLOAD     2
-    TGATHER   2, 2
-    lla       x3, gthdst
-    CFG_REG   0, 1, 0, 0, 3, 2
-    CFG_SETI  6, 0, 1, 2, 2
-    TSTORE    2
-    FENCE_MEM
-    lw        x4, 0(x3)
-    li        x5, 0x281e140a  # bytes {10, 20, 30, 40}
-    li        a0, 5
-    bne       x4, x5, fail
-
-    # Auto-increment along rows: base advances by rows * row_stride = 4.
-    lla       x3, srcbuf
-    CFG_REG   0, 1, 0, 0, 3, 0
-    CFG_SETI  6, 0, 1, 2, 0
-    CFG_SETI  6, 0, CF_FLAGS, 1, 0
-    TLOAD     0
-    CFG_REG   0, 1, 2, 0, 0, 5  # cfg.get x5, tm0, base_addr
-    lla       x6, srcbuf + 4
-    li        a0, 6
-    bne       x5, x6, fail
-
-    li        a0, 0
-    ebreak
-fail:
-    ebreak
-
-    .section .data
     .balign 4
-srcbuf: .byte 1, 2, 3, 4
-idxbuf: .word 1, 0
-gthbuf: .byte 10, 20, 30, 40
-dstbuf: .space 4
-    .balign 4
-gthdst: .space 4
+words:
+    .word 0x04030201, 0x08070605
+scratch:
+    .zero 64

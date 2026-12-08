@@ -29,11 +29,10 @@ void qwen3_pv4(const char *v_base, uint32_t row_stride, const float *probs, floa
                uint32_t n_keys, uint32_t hd, const uint32_t *rcp4, uint32_t out_stride);
 void qwen3_silu_mul(float *gate, const float *up, float *out, uint32_t n);
 void qwen3_add(float *dst, const float *src, uint32_t n);
-void qwen3_embed(const int8_t *table, const float *scales, uint32_t id, float *out,
-                 uint32_t hidden, uint32_t vocab);
+void qwen3_embed(const int8_t *table, const float *scales, uint32_t id, float *out, uint32_t hidden,
+                 uint32_t vocab);
 uint32_t qwen3_argmax(const float *x, uint32_t n);
 
 void qwen3_fence_mem(void);
 
 extern char *qwen3_debug_qtile;
-extern int32_t qwen3_accbuf[];

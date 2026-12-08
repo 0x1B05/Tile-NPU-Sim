@@ -33,26 +33,6 @@ inline void load_one(tile_npu::Simulator &sim, tile_npu::Ram &memory, std::uint3
   sim.reset(CODE_BASE);
 }
 
-inline void tile_cfg(tile_npu::State &state, std::size_t index, tile_npu::DType dtype,
-                     std::uint8_t rows, std::uint8_t cols) {
-  state.tc[index].dtype = dtype;
-  state.tc[index].rows = rows;
-  state.tc[index].cols = cols;
-}
-
-inline void acc_cfg(tile_npu::State &state, std::size_t index, tile_npu::DType dtype,
-                    std::uint8_t rows, std::uint8_t cols) {
-  state.ac[index].dtype = dtype;
-  state.ac[index].rows = rows;
-  state.ac[index].cols = cols;
-}
-
-inline void vec_cfg(tile_npu::State &state, std::size_t index, tile_npu::DType dtype,
-                    std::uint8_t len) {
-  state.vc[index].dtype = dtype;
-  state.vc[index].len = len;
-}
-
 using tile_npu::as_f32;
 using tile_npu::as_u32;
 

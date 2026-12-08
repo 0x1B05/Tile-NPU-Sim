@@ -1,369 +1,93 @@
 #include "config.h"
-
 #include "utils/common.h"
 
-#include <algorithm>
-#include <cstddef>
-#include <cstdint>
 #include <limits>
-#include <optional>
-#include <span>
-#include <type_traits>
 
 namespace tile_npu {
 namespace {
 
-constexpr auto below(std::uint64_t limit) {
-  return [limit](std::uint64_t raw) { return raw < limit; };
-}
-
-constexpr auto extent(std::uint64_t max) {
-  return [max](std::uint64_t raw) { return raw >= 1 && raw <= max; };
-}
-
-// Signed 32-bit fields accept exactly the sign extensions of an i32.
-constexpr bool fits_i32(std::uint64_t raw) {
-  const auto value = static_cast<std::int64_t>(raw);
-  return value >= std::numeric_limits<std::int32_t>::min() &&
-         value <= std::numeric_limits<std::int32_t>::max();
-}
-
-// u48 address fields accept bits 63:47 all 0 or all 1; the low 48 bits are
-// stored.
-constexpr bool fits_u48(std::uint64_t raw) {
-  const auto top = raw >> 47;
-  return top == 0 || top == 0x1ffff;
-}
-
-template <typename T, typename Accept>
-ConfigAccessStatus store_if(T &target, std::uint64_t raw, Accept accept) {
-  if (!accept(raw)) return ConfigAccessStatus::invalid_value;
-  target = static_cast<T>(raw);
-  return ConfigAccessStatus::success;
-}
-
-ConfigAccessStatus store_u48(std::uint64_t &target, std::uint64_t raw) {
-  if (!fits_u48(raw)) return ConfigAccessStatus::invalid_value;
-  target = raw & U48_MAX;
-  return ConfigAccessStatus::success;
-}
-
-// clang-format off
-template <MatrixConfig Config>
-std::uint64_t read_field(const Config &config, ConfigField field) {
-  switch (field) {
-  case ConfigField::dtype:  return to_raw(config.dtype);
-  case ConfigField::rows:   return to_raw(config.rows);
-  case ConfigField::cols:   return to_raw(config.cols);
-  case ConfigField::layout: return to_raw(config.layout);
-  default: break;
-  }
-  unreachable("invalid field for matrix config");
-}
-
-template <MatrixConfig Config>
-ConfigAccessStatus write_field(Config &config, ConfigField field, std::uint64_t raw) {
-  switch (field) {
-  case ConfigField::dtype:  return store_if(config.dtype, raw, dtype_code_fits<Config>);
-  case ConfigField::rows:   return store_if(config.rows, raw, extent(MATRIX_EXTENT));
-  case ConfigField::cols:   return store_if(config.cols, raw, extent(MATRIX_EXTENT));
-  case ConfigField::layout: return store_if(config.layout, raw, below(to_raw(Layout::count)));
-  default: break;
-  }
-  return ConfigAccessStatus::unsupported_field;
-}
-
-template <VectorConfig Config>
-std::uint64_t read_field(const Config &config, ConfigField field) {
-  switch (field) {
-  case ConfigField::dtype: return to_raw(config.dtype);
-  case ConfigField::len:   return to_raw(config.len);
-  default:                 unreachable("invalid field for vector config");
+template <typename S> auto &binding(S &state, NpuRegister reg) {
+  switch (reg.domain) {
+  case NpuDomain::lt: return state.lt.at(reg.index).binding;
+  case NpuDomain::rt: return state.rt.at(reg.index).binding;
+  case NpuDomain::acc: return state.a.at(reg.index).binding;
+  case NpuDomain::vec: return state.v.at(reg.index).binding;
+  case NpuDomain::matc: unreachable("MatC has no binding"); break;
   }
 }
 
-template <VectorConfig Config>
-ConfigAccessStatus write_field(Config &config, ConfigField field, std::uint64_t raw) {
-  switch (field) {
-  case ConfigField::dtype: return store_if(config.dtype, raw, dtype_code_fits<Config>);
-  case ConfigField::len:   return store_if(config.len, raw, extent(VECTOR_LANES));
-  default:                 return ConfigAccessStatus::unsupported_field;
-  }
-}
+std::optional<ErrorFlag> set_config(State &state, ConfigPool pool, RegisterIndex slot,
+                                    std::uint64_t a, std::uint64_t b) {
+  if (slot == 0) return std::nullopt;
+  const auto max = pool == ConfigPool::md ? std::numeric_limits<std::uint32_t>::max() : 31u;
+  if (a > max || (pool == ConfigPool::mc && b > 31)) return ErrorFlag::cfg_value_err;
 
-// Strides are sign-extended so negative values survive cfg.get.
-template <typename Desc>
-  requires(std::is_same_v<Desc, TileDescriptor> || std::is_same_v<Desc, AccDescriptor>)
-std::uint64_t read_field(const Desc &desc, ConfigField field) {
-  switch (field) {
-  case ConfigField::base_addr:        return desc.base_addr;
-  case ConfigField::row_stride_bytes: return to_raw(desc.row_stride_bytes);
-  case ConfigField::transform:
-    if constexpr (std::is_same_v<Desc, TileDescriptor>) return to_raw(desc.transform);
+  switch (pool) {
+  case ConfigPool::mc:
+    state.mc.at(slot) = {static_cast<std::uint8_t>(a), static_cast<std::uint8_t>(b)};
     break;
-  case ConfigField::flags:            return to_raw(desc.flags);
-  default: break;
+  case ConfigPool::vc: state.vc.at(slot).max_idx = static_cast<std::uint8_t>(a); break;
+  case ConfigPool::md: state.md.at(slot).stride_bytes = static_cast<std::uint32_t>(a); break;
   }
-  unreachable("invalid field for matrix descriptor");
-}
-
-template <typename Desc>
-  requires(std::is_same_v<Desc, TileDescriptor> || std::is_same_v<Desc, AccDescriptor>)
-ConfigAccessStatus write_field(Desc &desc, ConfigField field, std::uint64_t raw) {
-  switch (field) {
-  case ConfigField::base_addr:        return store_u48(desc.base_addr, raw);
-  case ConfigField::row_stride_bytes: return store_if(desc.row_stride_bytes, raw, fits_i32);
-  case ConfigField::transform:
-    if constexpr (std::is_same_v<Desc, TileDescriptor>) {
-      return store_if(desc.transform, raw, below(to_raw(DescriptorTransform::count)));
-    }
-    break;
-  case ConfigField::flags:
-    return store_if(desc.flags, raw, below(to_raw(MatrixIncMode::count)));
-  default: break;
-  }
-  return ConfigAccessStatus::unsupported_field;
-}
-
-std::uint64_t read_field(const VectorDescriptor &desc, ConfigField field) {
-  switch (field) {
-  case ConfigField::base_addr:    return desc.base_addr;
-  case ConfigField::stride_bytes: return to_raw(desc.stride_bytes);
-  case ConfigField::flags:        return to_raw(desc.flags);
-  default:                        unreachable("invalid field for vector descriptor");
-  }
-}
-
-ConfigAccessStatus write_field(VectorDescriptor &desc, ConfigField field, std::uint64_t raw) {
-  switch (field) {
-  case ConfigField::base_addr:    return store_u48(desc.base_addr, raw);
-  case ConfigField::stride_bytes: return store_if(desc.stride_bytes, raw, fits_i32);
-  case ConfigField::flags:
-    return store_if(desc.flags, raw, below(to_raw(VectorIncMode::count)));
-  default:                        return ConfigAccessStatus::unsupported_field;
-  }
-}
-
-// clang-format on
-
-struct BitRange {
-  unsigned hi;
-  unsigned lo;
-
-  constexpr std::uint32_t mask() const {
-    return static_cast<std::uint32_t>(((std::uint64_t{1} << (hi - lo + 1)) - 1) << lo);
-  }
-
-  constexpr std::uint32_t extract(std::uint32_t word) const { return (word & mask()) >> lo; }
-
-  constexpr std::uint32_t place(std::uint64_t value) const {
-    return static_cast<std::uint32_t>(value << lo) & mask();
-  }
-};
-
-struct ConfigFieldInfo {
-  ConfigField field;
-  std::optional<BitRange> bits;
-};
-
-// clang-format off
-constexpr ConfigFieldInfo TC_FIELDS[] = {
-    {ConfigField::dtype,      BitRange{19, 16}}, // field3 = 0
-    {ConfigField::rows,       BitRange{7,   0}}, // field3 = 1
-    {ConfigField::cols,       BitRange{15,  8}}, // field3 = 2
-    {ConfigField::layout,     BitRange{22, 20}}, // field3 = 3
-};
-
-constexpr ConfigFieldInfo AC_FIELDS[] = {
-    {ConfigField::dtype,  BitRange{19, 16}}, // field3 = 0
-    {ConfigField::rows,   BitRange{7,   0}}, // field3 = 1
-    {ConfigField::cols,   BitRange{15,  8}}, // field3 = 2
-    {ConfigField::layout, BitRange{22, 20}}, // field3 = 3
-};
-
-constexpr ConfigFieldInfo VC_FIELDS[] = {
-    {ConfigField::dtype, BitRange{11, 8}}, // field3 = 0
-    {ConfigField::len,   BitRange{7,  0}}, // field3 = 1
-};
-
-constexpr ConfigFieldInfo TILE_DESC_FIELDS[] = {
-    {ConfigField::base_addr,        std::nullopt}, // field3 = 0
-    {ConfigField::row_stride_bytes, std::nullopt}, // field3 = 1
-    {ConfigField::flags,            std::nullopt}, // field3 = 2
-    {ConfigField::transform,        std::nullopt}, // field3 = 3
-};
-
-constexpr ConfigFieldInfo ACC_DESC_FIELDS[] = {
-    TILE_DESC_FIELDS[0],
-    TILE_DESC_FIELDS[1],
-    TILE_DESC_FIELDS[2],
-};
-
-constexpr ConfigFieldInfo VECTOR_DESC_FIELDS[] = {
-    {ConfigField::base_addr,    std::nullopt}, // field3 = 0
-    {ConfigField::stride_bytes, std::nullopt}, // field3 = 1
-    {ConfigField::flags,        std::nullopt}, // field3 = 2
-};
-// clang-format on
-
-template <std::size_t N>
-consteval bool config_fields_are_valid(const ConfigFieldInfo (&fields)[N], bool has_bits) {
-  if (N > 8) return false;
-  std::uint32_t used = 0;
-  for (std::size_t i = 0; i < N; ++i) {
-    const auto &entry = fields[i];
-    if (entry.bits.has_value() != has_bits) return false;
-    for (std::size_t previous = 0; previous < i; ++previous) {
-      if (entry.field == fields[previous].field) return false;
-    }
-    if (entry.bits) {
-      if (entry.bits->lo > entry.bits->hi || entry.bits->hi >= 32) return false;
-      const auto bits = entry.bits->mask();
-      if ((used & bits) != 0) return false;
-      used |= bits;
-    }
-  }
-  return true;
-}
-
-static_assert(config_fields_are_valid(TC_FIELDS, true), "invalid TC config fields");
-static_assert(config_fields_are_valid(AC_FIELDS, true), "invalid AC config fields");
-static_assert(config_fields_are_valid(VC_FIELDS, true), "invalid vector config fields");
-static_assert(config_fields_are_valid(TILE_DESC_FIELDS, false), "invalid tile descriptor fields");
-static_assert(config_fields_are_valid(ACC_DESC_FIELDS, false), "invalid acc descriptor fields");
-static_assert(config_fields_are_valid(VECTOR_DESC_FIELDS, false),
-              "invalid vector descriptor fields");
-
-constexpr std::span<const ConfigFieldInfo> fields_for(ConfigRegType reg_type) {
-  switch (reg_type) {
-  case ConfigRegType::tc: return TC_FIELDS;
-  case ConfigRegType::ac: return AC_FIELDS;
-  case ConfigRegType::vc: return VC_FIELDS;
-  case ConfigRegType::tm: return TILE_DESC_FIELDS;
-  case ConfigRegType::am: return ACC_DESC_FIELDS;
-  case ConfigRegType::vm: return VECTOR_DESC_FIELDS;
-  default: return {};
-  }
-}
-
-constexpr std::span<const ConfigFieldInfo> compute_fields_for(ConfigRegType reg_type) {
-  if (!is_compute_config(reg_type)) unreachable("not a compute config");
-  return fields_for(reg_type);
-}
-
-// Encodes one compute config as a 32-bit config word.
-template <typename Config>
-std::uint32_t encode_compute_config(const Config &config, ConfigRegType reg_type) {
-  std::uint32_t word = 0;
-  for (const auto entry : compute_fields_for(reg_type)) {
-    if (!entry.bits) unreachable("compute config field has no bit range");
-    word |= entry.bits->place(read_field(config, entry.field));
-  }
-  return word;
-}
-
-// Decodes and validates one raw compute config word without touching
-// architectural state.
-template <typename Config>
-std::optional<Config> decode_compute_config(ConfigRegType reg_type, std::uint32_t word) {
-  Config config{};
-  std::uint32_t defined = 0;
-  bool valid = true;
-  for (const auto entry : compute_fields_for(reg_type)) {
-    if (!entry.bits) unreachable("compute config field has no bit range");
-    defined |= entry.bits->mask();
-    valid = valid && write_field(config, entry.field, entry.bits->extract(word)) ==
-                         ConfigAccessStatus::success;
-  }
-  if (!valid || (word & ~defined) != 0) {
-    return std::nullopt;
-  }
-  return config;
-}
-
-template <typename Configs>
-ConfigAccessStatus fill_config_range(Configs &configs, ConfigRange range,
-                                     const typename Configs::value_type &config) {
-  if (range.last() >= configs.size()) return ConfigAccessStatus::invalid_register;
-  std::fill(configs.begin() + range.dest, configs.begin() + range.last() + 1, config);
-  return ConfigAccessStatus::success;
-}
-
-template <typename Configs>
-ConfigAccessStatus write_field_range(Configs &configs, ConfigRange range, ConfigField field,
-                                     std::uint64_t value) {
-  if (range.last() >= configs.size()) return ConfigAccessStatus::invalid_register;
-
-  auto staged = configs;
-  for (std::size_t index = range.dest; index <= range.last(); ++index) {
-    const auto status = write_field(staged[index], field, value);
-    if (status != ConfigAccessStatus::success) return status;
-  }
-  configs = staged;
-  return ConfigAccessStatus::success;
-}
-
-template <typename Configs>
-ConfigAccessStatus copy_config_values(Configs &configs, ConfigRange range, RegisterIndex source) {
-  if (source >= configs.size()) return ConfigAccessStatus::invalid_register;
-  const auto value = configs[source];
-  return fill_config_range(configs, range, value);
+  return std::nullopt;
 }
 
 } // namespace
 
-std::uint64_t read_config_field(const State &state, ConfigRegType reg_type, RegisterIndex index,
-                                ConfigField field) {
-  if (index >= config_register_count(reg_type)) {
-    unreachable("invalid config register type or index");
-  }
-  return dispatch_configs(state, reg_type,
-                          [&](const auto &configs) { return read_field(configs[index], field); });
+const RegisterBinding &register_binding(const State &state, NpuRegister reg) {
+  return binding(state, reg);
 }
 
-ConfigAccessStatus write_config_field_range(State &state, ConfigRegType reg_type, ConfigRange range,
-                                            ConfigField field, std::uint64_t value) {
-  return dispatch_configs(state, reg_type, [&](auto &configs) {
-    return write_field_range(configs, range, field, value);
-  });
+Shape bound_shape(const State &state, NpuRegister reg) {
+  const auto cfg_id = binding(state, reg).cfg_id;
+  if (reg.domain == NpuDomain::vec)
+    return {1, static_cast<std::uint8_t>(state.vc.at(cfg_id).max_idx + 1)};
+
+  const auto [row, col] = state.mc.at(cfg_id);
+  return {static_cast<std::uint8_t>(row + 1), static_cast<std::uint8_t>(col + 1)};
 }
 
-std::uint32_t read_compute_config(const State &state, ConfigRegType reg_type, RegisterIndex index) {
-  if (!is_compute_config(reg_type) || index >= config_register_count(reg_type)) {
-    unreachable("invalid compute config register type or index");
-  }
-  return dispatch_compute_configs(state, reg_type, [&](const auto &configs) {
-    return encode_compute_config(configs[index], reg_type);
-  });
+std::uint32_t bound_stride(const State &state, NpuRegister reg) {
+  const auto md_id = binding(state, reg).md_id;
+  return md_id == 0 ? default_stride(reg.domain) : state.md.at(md_id).stride_bytes;
 }
 
-ConfigAccessStatus write_compute_config_range(State &state, ConfigRegType reg_type,
-                                              ConfigRange range, std::uint32_t word) {
-  if (!is_compute_config(reg_type)) unreachable("invalid compute config register type");
-  return dispatch_compute_configs(state, reg_type, [&](auto &configs) -> ConfigAccessStatus {
-    using Config = typename std::remove_cvref_t<decltype(configs)>::value_type;
-    const auto config = decode_compute_config<Config>(reg_type, word);
-    if (!config) return ConfigAccessStatus::invalid_value;
-    return fill_config_range(configs, range, *config);
-  });
-}
-
-ConfigAccessStatus copy_config_range(State &state, ConfigRegType reg_type, ConfigRange range,
-                                     RegisterIndex source) {
-  return dispatch_configs(
-      state, reg_type, [&](auto &configs) { return copy_config_values(configs, range, source); });
-}
-
-std::optional<ConfigField> decode_config_field(ConfigRegType reg_type, std::uint8_t field_code) {
-  const auto fields = fields_for(reg_type);
-  if (field_code >= fields.size()) return std::nullopt;
-  return fields[field_code].field;
-}
-
-bool config_field_defined(ConfigRegType reg_type, ConfigField field) {
-  const auto fields = fields_for(reg_type);
-  return std::find_if(fields.begin(), fields.end(),
-                      [field](const auto &entry) { return entry.field == field; }) != fields.end();
+std::optional<ErrorFlag> apply_config(State &state, const NpuConfigInstr &instr) {
+  return std::visit(
+      Overloaded{
+          [&](CfgSetiInstr op) -> std::optional<ErrorFlag> {
+            if (op.pool > ConfigPool::md || op.slot >= NUM_CONFIG_REGS ||
+                (op.pool == ConfigPool::mc && (op.immediate & 0xe0e0)) ||
+                (op.pool == ConfigPool::vc && op.immediate > 31))
+              return ErrorFlag::illegal_inst;
+            if (op.pool == ConfigPool::mc)
+              return set_config(state, op.pool, op.slot, op.immediate & 31, op.immediate >> 8);
+            return set_config(state, op.pool, op.slot, op.immediate, 0);
+          },
+          [&](CfgSetxInstr op) -> std::optional<ErrorFlag> {
+            if (op.pool > ConfigPool::md || op.slot >= NUM_CONFIG_REGS || op.a >= NUM_SCALAR_REGS ||
+                op.b >= NUM_SCALAR_REGS || (op.pool != ConfigPool::mc && op.b))
+              return ErrorFlag::illegal_inst;
+            return set_config(state, op.pool, op.slot, state.scalar.read_x(op.a),
+                              state.scalar.read_x(op.b));
+          },
+          [&](CfgBindInstr op) -> std::optional<ErrorFlag> {
+            if (op.first.domain > NpuDomain::vec || op.slot >= NUM_CONFIG_REGS ||
+                static_cast<unsigned>(op.first.index + op.additional) >=
+                    register_count(op.first.domain))
+              return ErrorFlag::illegal_inst;
+            for (unsigned i = 0; i <= op.additional; ++i) {
+              auto &entry =
+                  binding(state, {op.first.domain, static_cast<RegisterIndex>(op.first.index + i)});
+              if (op.memory)
+                entry.md_id = op.slot;
+              else
+                entry.cfg_id = op.slot;
+            }
+            return std::nullopt;
+          },
+      },
+      instr);
 }
 
 } // namespace tile_npu

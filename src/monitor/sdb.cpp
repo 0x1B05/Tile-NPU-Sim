@@ -19,7 +19,7 @@ namespace tile_npu::monitor {
 namespace {
 
 // clang-format off
-constexpr std::string_view GPR_NAMES[32] = {
+constexpr std::string_view GPR_NAMES[NUM_SCALAR_REGS] = {
     "zero", "ra", "sp",  "gp",  "tp", "t0", "t1", "t2",
     "s0",   "s1", "a0",  "a1",  "a2", "a3", "a4", "a5",
     "a6",   "a7", "s2",  "s3",  "s4", "s5", "s6", "s7",
@@ -48,8 +48,8 @@ struct SdbCommand {
 bool cmd_continue(Simulator &sim, AddressSpace &, std::string_view) {
   const auto stop = npu_exec(sim, UNLIMITED_STEPS);
   if (!stop) return true; // the unlimited budget cannot run out in practice
-  std::cout << halt_message(*stop) << '\n';
-  if (stop->status == StepStatus::breakpoint) {
+  std::cout << halt_message(*stop, sim.state().host) << '\n';
+  if (stop->error == ErrorFlag::ebreak_stop) {
     std::cout << "a0 = " << sim.state().scalar.read_x(EXIT_CODE_REG) << '\n';
   }
   return true;
@@ -65,19 +65,86 @@ bool cmd_si(Simulator &sim, AddressSpace &, std::string_view arg) {
   }
   const auto stop = npu_exec(sim, count);
   if (stop) {
-    std::cout << halt_message(*stop) << '\n';
+    std::cout << halt_message(*stop, sim.state().host) << '\n';
   }
   return true;
 }
 
 bool cmd_info(Simulator &sim, AddressSpace &, std::string_view arg) {
+  const auto &state = sim.state();
+  if (arg == "host") {
+    constexpr std::array names{"IDLE", "RUNNING", "DONE", "FAULT"};
+    std::cout << "status=" << names.at(static_cast<unsigned>(state.host.status))
+              << " err_flags=" << hex32(state.host.err_flags)
+              << " err_pc=" << hex64(state.host.err_pc.value_or(0))
+              << " err_addr=" << hex64(state.host.err_addr.value_or(0)) << '\n';
+    return true;
+  }
+  if (arg == "cfg") {
+    for (unsigned i = 0; i < NUM_CONFIG_REGS; ++i) {
+      std::cout << "mc" << i << " max_row=" << unsigned(state.mc[i].max_row)
+                << " max_col=" << unsigned(state.mc[i].max_col) << "  vc" << i
+                << " max_idx=" << unsigned(state.vc[i].max_idx) << "  md" << i;
+      if (i == 0)
+        std::cout << " domain stride (LT/RT=32, Acc=128, Vec=4)";
+      else
+        std::cout << " stride_bytes=" << state.md[i].stride_bytes;
+      std::cout << '\n';
+    }
+    return true;
+  }
+  if (arg == "bind") {
+    const auto dump = [](std::string_view name, std::string_view pool, const auto &regs) {
+      for (unsigned i = 0; i < regs.size(); ++i) {
+        const auto &binding = regs[i].binding;
+        std::cout << name << i << " -> " << pool << unsigned(binding.cfg_id) << ", md"
+                  << unsigned(binding.md_id) << '\n';
+      }
+    };
+    dump("lt", "mc", state.lt);
+    dump("rt", "mc", state.rt);
+    dump("a", "mc", state.a);
+    dump("v", "vc", state.v);
+    return true;
+  }
   if (arg != "r") {
-    std::cout << "usage: info r\n";
+    const auto [name, index] = split_command(arg);
+    std::uint64_t i;
+    const auto dump = [](const auto &data) {
+      for (unsigned k = 0; k < data.size(); ++k)
+        std::cout << hex32(data[k]) << (k % 32 == 31 ? '\n' : ' ');
+    };
+    if (parse_u64(index, i)) {
+      if (name == "lt" && i < state.lt.size()) {
+        dump(state.lt[i].data);
+        return true;
+      }
+      if (name == "rt" && i < state.rt.size()) {
+        dump(state.rt[i].data);
+        return true;
+      }
+      if (name == "a" && i < state.a.size()) {
+        dump(state.a[i].data);
+        return true;
+      }
+      if (name == "v" && i < state.v.size()) {
+        dump(state.v[i].data);
+        return true;
+      }
+      if (name == "c" && i < state.c.size()) {
+        const auto &c = state.c[i];
+        std::cout << "valid=" << c.valid << " max_row=" << unsigned(c.bounds.max_row)
+                  << " max_col=" << unsigned(c.bounds.max_col) << '\n';
+        dump(c.data);
+        return true;
+      }
+    }
+    std::cout << "usage: info r|cfg|bind|host or info lt|rt|a|v|c INDEX\n";
     return true;
   }
   const auto &scalar = sim.state().scalar;
   std::cout << "pc: " << hex64(scalar.pc) << '\n';
-  for (std::uint8_t i = 0; i < 32; ++i) {
+  for (std::uint8_t i = 0; i < NUM_SCALAR_REGS; ++i) {
     std::cout << GPR_NAMES[i] << ": " << hex64(scalar.read_x(i)) << '\n';
   }
   return true;
@@ -117,7 +184,7 @@ bool cmd_help(Simulator &, AddressSpace &, std::string_view);
 constexpr SdbCommand SDB_COMMANDS[] = {
     {"c",    "continue until the program stops",                 cmd_continue},
     {"si",   "step N instructions (default 1): si [N]",          cmd_si},
-    {"info", "print pc and scalar registers: info r",            cmd_info},
+    {"info", "inspect r, cfg, bind, host, or lt/rt/a/v/c INDEX",            cmd_info},
     {"x",    "examine N words (4 bytes each) at ADDR: x N ADDR", cmd_examine},
     {"q",    "quit",                                             cmd_quit},
     {"help", "show this message",                                cmd_help},

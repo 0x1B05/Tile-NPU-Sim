@@ -12,7 +12,7 @@ layer; an external `zstd mtrace.mtrb` is allowed but not required.
 
 ```text
 magic[4]       "MTRB"
-version        u16    currently 2
+version        u16    currently 3
 flags          u16    bit 0: little-endian
 header_size    u32    16
 reserved       u32    0
@@ -77,12 +77,16 @@ part_id        varint   0 = empty string
 | Kind | Meaning   |
 | ---- | --------- |
 | 0    | memory    |
-| 1    | Tile      |
+| 1    | LT        |
 | 2    | Acc       |
-| 3    | Vec32     |
+| 3    | Vec       |
 | 4    | immediate |
+| 5    | RT        |
+| 6    | MatC      |
 
-Memory and immediate endpoints use index 0.
+Memory and immediate endpoints use index 0. Version 3 records the bound MD id in memory payloads. A gather emits one transfer per LT row or Vec lane, including the index lane read. MMA reads LT and RT and writes MatC. Accumulating MMA and additive DRAIN also read the previous destination. Configuration and SYS instructions produce no dataflow event.
+
+Versions 1 and 2 use endpoint 1 for Tile, endpoint 3 for Vec32 and descriptor codes 1/2/3 for TM/AM/VM.
 
 ## Memory payload
 
@@ -90,7 +94,7 @@ Memory and immediate endpoints use index 0.
 flags          u8
   bits 0-1     pattern: 0 = none, 1 = linear, 2 = block
   bits 2-3     region: 0 = ram, 1 = serial, 2 = mmio, 3 = unknown
-  bits 4-5     descriptor: 0 = none, 1 = tm, 2 = am, 3 = vm
+  bits 4-5     descriptor: 0 = none, 1 = shared MD
   bit  6       order: 0 = row, 1 = column
 desc_index     u8       bits 0-4
 addr_delta     svarint  relative to the previous memory address
@@ -106,7 +110,7 @@ block:
   row_stride   svarint
 ```
 
-In version 2, block columns advance by `elem` bytes. Version 1 encoded a signed
+In versions 2 and 3, block columns advance by `elem` bytes. Version 1 encoded a signed
 column stride immediately after `row_stride`.
 
 The first memory address uses `prev_addr = 0`. `addr_delta` is updated only

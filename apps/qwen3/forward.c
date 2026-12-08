@@ -144,8 +144,7 @@ void qwen3_init(uint32_t n_prompt) {
   model.kv_dim = model.n_kv_heads * model.head_dim;
   // the kernels require dims that are multiples of 32 and rope/score chunks
   // that fit 32-lane vectors; inv_n_bits() computes 1/n as 2^-ctz(n), exact
-  // only when n is a power of two; the buffers and the kernels.S accumulator
-  // are sized by the dims.h capacities. Anything else is rejected up front.
+  // only when n is a power of two. Guest buffers use the capacities in dims.h.
   if (model.n_layers > MAX_LAYERS || model.hidden > HIDDEN_CAP || model.inter > INTER_CAP ||
       model.q_dim > Q_DIM_CAP || model.kv_dim > KV_DIM_CAP || model.max_pos > POS_CAP ||
       model.vocab > VOCAB_CAP || model.hidden == 0 || model.inter == 0 || model.n_q_heads == 0 ||
@@ -175,6 +174,8 @@ void qwen3_init(uint32_t n_prompt) {
 }
 
 static void cache_append(uint32_t layer, uint32_t pos, const float *k, const float *v) {
+  // The scalar copy consumes K after the final RoPE store.
+  qwen3_fence_mem();
   for (uint32_t h = 0; h < model.n_kv_heads; ++h) {
     float *kd = (float *)(kv_k_ptr(layer, h) + pos * model.head_dim * 4);
     float *vd = (float *)(kv_v_ptr(layer, h) + pos * model.head_dim * 4);
@@ -185,14 +186,11 @@ static void cache_append(uint32_t layer, uint32_t pos, const float *k, const flo
   }
 }
 
-// Rows with a short tail use the scalar fill; rows with a longer, non-empty
-// tail use vmask.tail inside the softmax kernel.
+// Mask on the NPU so tail writes stay ordered with the preceding score stores.
 static void softmax_row(float *row, uint32_t n_padded, uint32_t n_keys, uint32_t *rcp) {
-  if (n_keys >= 32 && (n_keys & 31u)) {
+  if (n_keys & 31u) {
     qwen3_softmax_exp_masked(row, n_padded, n_keys, model.scale_log2e_bits, rcp);
   } else {
-    for (uint32_t i = n_keys; i < n_padded; ++i)
-      ((uint32_t *)row)[i] = 0xFF800000u;
     qwen3_softmax_exp(row, n_padded, model.scale_log2e_bits, rcp);
   }
 }
@@ -258,6 +256,7 @@ static void attention_rows(uint32_t layer, uint32_t base_pos, const float *q, fl
 static int snapshot_enabled = 0;
 
 static void snapshot_capture_layer0(void) {
+  qwen3_fence_mem();
   snapshot_add("l0_x", SNAPSHOT_F32, x_buf, model.hidden);
   snapshot_add("l0_q", SNAPSHOT_F32, q_buf, model.q_dim);
   snapshot_add("l0_k", SNAPSHOT_F32, k_buf, model.kv_dim);
