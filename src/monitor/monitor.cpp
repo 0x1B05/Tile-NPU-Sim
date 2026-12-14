@@ -32,6 +32,8 @@
 namespace tile_npu::monitor {
 namespace {
 
+constexpr std::size_t MIB = 1024 * 1024;
+
 bool load_image(const Image &image, Ram &memory) {
   std::ifstream input(image.path, std::ios::binary | std::ios::ate);
   if (!input) {
@@ -148,7 +150,12 @@ std::optional<StepResult> npu_exec(Simulator &sim, std::uint64_t step_limit) {
 }
 
 int run_images(const Options &options) {
-  tile_npu::Ram ram(MEMORY_BASE, options.memory_mib * 1024 * 1024);
+  if (options.memory_mib == 0 ||
+      options.memory_mib > std::numeric_limits<std::size_t>::max() / MIB) {
+    std::cerr << "invalid memory size\n";
+    return 1;
+  }
+  Ram ram(MEMORY_BASE, options.memory_mib * MIB);
   for (const auto &image : options.images) {
     if (!load_image(image, ram)) return 1;
   }
