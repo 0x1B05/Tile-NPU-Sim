@@ -288,6 +288,19 @@ TEST_CASE(executor_mma_vmma_matc_and_drain) {
            "VDRAIN rejects multirow MatC");
 }
 
+TEST_CASE(executor_vdrain_rounds_row_before_column) {
+  ExecutorFixture f;
+  setup_vectors(f.state, {0});
+  auto &c = f.state.c[0];
+  c.valid = true;
+  c.bounds = {0, 0};
+  c.data[0] = 127;
+  f.state.v[0].data[0] = as_u32(0.1f);
+  f.state.v[1].data[0] = as_u32(0.04f);
+  check(!run(f, drain(vec, 2, 0, 0, 1)), "vdrain");
+  check_eq(f.state.v[2].data[0], 0x3f020c49u, "column-first would give 0x3f020c4a");
+}
+
 TEST_CASE(executor_quantize_saturates_and_rounds_to_even) {
   ExecutorFixture f;
   setup_matrix(f.state, {0, 5});

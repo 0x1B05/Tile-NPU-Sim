@@ -1,11 +1,10 @@
 #include "execute.h"
 
-#include "fp.h"
+#include "arithmetic/fp.h"
+#include "arithmetic/quant.h"
 #include "operand.h"
 
-#include <algorithm>
 #include <bit>
-#include <cmath>
 
 namespace tile_npu {
 using enum NpuDomain;
@@ -40,11 +39,9 @@ void execute(const DrainInstr &op, State &state) {
   const auto col = state.v[op.col_scale.index].data;
   const auto src = matrix_view(state.c[op.src.index].data);
   for_elements(dest, [&](unsigned i, unsigned j) {
-    const auto value = static_cast<float>(std::bit_cast<std::int32_t>(src.at(i, j)));
+    const auto scaled = dequant_matc(src.at(i, j), row[i], col[j]);
     auto &out = acc_vec_at(state, op.dest, i, j);
-    const float scaled_row = value * as_f32(row[i]);
-    const float scaled = scaled_row * as_f32(col[j]);
-    out = fp_ops::fp_bits(op.add ? as_f32(out) + scaled : scaled);
+    out = op.add ? fp_ops::binary(BinaryOp::add, out, scaled) : scaled;
   });
 }
 
@@ -54,17 +51,13 @@ void execute(const QuantInstr &op, State &state) {
   if (op.dest.domain == lt) {
     const auto src = matrix_view(state.a[op.src.index].data);
     const auto tile = matrix_view(state.lt[op.dest.index].data);
-    for_elements(dest, [&](unsigned i, unsigned j) {
-      const float q = as_f32(src.at(i, j)) / as_f32(scale[i]);
-      const float rounded = std::isnan(q) ? 0.0f : std::nearbyint(std::clamp(q, -127.0f, 127.0f));
-      tile.at(i, j) = static_cast<std::uint8_t>(static_cast<std::int8_t>(rounded));
-    });
+    for_elements(
+        dest, [&](unsigned i, unsigned j) { tile.at(i, j) = quant_q8s32(src.at(i, j), scale[i]); });
   } else {
     const auto src = matrix_view(state.lt[op.src.index].data);
     const auto accumulator = matrix_view(state.a[op.dest.index].data);
     for_elements(dest, [&](unsigned i, unsigned j) {
-      const auto value = std::bit_cast<std::int8_t>(src.at(i, j));
-      accumulator.at(i, j) = fp_ops::fp_bits(static_cast<float>(value) * as_f32(scale[i]));
+      accumulator.at(i, j) = dequant_q8s32(src.at(i, j), scale[i]);
     });
   }
 }

@@ -143,15 +143,23 @@ std::optional<DecodedInstr> decode_mma(std::uint32_t word) {
 
 std::optional<DecodedInstr> decode_drain(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
-  const bool add = (f.funct3 & 1) != 0;
   return DecodedNpuInstr{DrainInstr{
-      {static_cast<NpuDomain>(f.sel2), f.dst}, {matc, f.aux5}, {vec, f.src1}, {vec, f.src2}, add}};
+      .dest = {static_cast<NpuDomain>(f.sel2), f.dst},
+      .src = {matc, f.aux5},
+      .row_scale = {vec, f.src1},
+      .col_scale = {vec, f.src2},
+      .add = (f.funct3 & 1) != 0,
+  }};
 }
 
 template <NpuDomain Dest, NpuDomain Src>
 std::optional<DecodedInstr> decode_quant(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
-  return DecodedNpuInstr{QuantInstr{{Dest, f.dst}, {Src, f.src1}, {vec, f.src2}}};
+  return DecodedNpuInstr{QuantInstr{
+      .dest = {Dest, f.dst},
+      .src = {Src, f.src1},
+      .scale = {vec, f.src2},
+  }};
 }
 
 std::optional<DecodedInstr> decode_seti(std::uint32_t word) {
