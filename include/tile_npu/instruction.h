@@ -190,24 +190,24 @@ struct QuantInstr {
   NpuRegister scale;
 };
 
-enum class ConfigPool : std::uint8_t { mc, vc, md };
+enum class ConfigRegType : std::uint8_t { mc = 0b00, vc = 0b01, md = 0b10 };
 
 struct CfgSetiInstr {
-  ConfigPool pool;
-  RegisterIndex slot;
+  ConfigRegType reg_type;
+  RegisterIndex dest;
   std::uint16_t immediate;
 };
 
 struct CfgSetxInstr {
-  ConfigPool pool;
-  RegisterIndex slot;
+  ConfigRegType reg_type;
+  RegisterIndex dest;
   RegisterIndex a, b;
 };
 
 struct CfgBindInstr {
   NpuRegister first;
-  RegisterIndex slot;
-  std::uint8_t additional;
+  RegisterIndex config_id;
+  std::uint8_t last_offset;
   bool memory;
 };
 

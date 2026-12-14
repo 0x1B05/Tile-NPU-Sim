@@ -12,22 +12,22 @@ template <typename S> auto &binding(S &state, NpuRegister reg) {
   case NpuDomain::rt: return state.rt.at(reg.index).binding;
   case NpuDomain::acc: return state.a.at(reg.index).binding;
   case NpuDomain::vec: return state.v.at(reg.index).binding;
-  case NpuDomain::matc: unreachable("MatC has no binding"); break;
+  default: unreachable("register domain has no binding");
   }
 }
 
-std::optional<ErrorFlag> set_config(State &state, ConfigPool pool, RegisterIndex slot,
+std::optional<ErrorFlag> set_config(State &state, ConfigRegType reg_type, RegisterIndex dest,
                                     std::uint64_t a, std::uint64_t b) {
-  if (slot == 0) return std::nullopt;
-  const auto max = pool == ConfigPool::md ? std::numeric_limits<std::uint32_t>::max() : 31u;
-  if (a > max || (pool == ConfigPool::mc && b > 31)) return ErrorFlag::cfg_value_err;
+  if (dest == 0) return std::nullopt;
+  const auto max = reg_type == ConfigRegType::md ? std::numeric_limits<std::uint32_t>::max() : 31u;
+  if (a > max || (reg_type == ConfigRegType::mc && b > 31)) return ErrorFlag::cfg_value_err;
 
-  switch (pool) {
-  case ConfigPool::mc:
-    state.mc.at(slot) = {static_cast<std::uint8_t>(a), static_cast<std::uint8_t>(b)};
+  switch (reg_type) {
+  case ConfigRegType::mc:
+    state.mc.at(dest) = {static_cast<std::uint8_t>(a), static_cast<std::uint8_t>(b)};
     break;
-  case ConfigPool::vc: state.vc.at(slot).max_idx = static_cast<std::uint8_t>(a); break;
-  case ConfigPool::md: state.md.at(slot).stride_bytes = static_cast<std::uint32_t>(a); break;
+  case ConfigRegType::vc: state.vc.at(dest).max_idx = static_cast<std::uint8_t>(a); break;
+  case ConfigRegType::md: state.md.at(dest).stride_bytes = static_cast<std::uint32_t>(a); break;
   }
   return std::nullopt;
 }
@@ -56,33 +56,22 @@ std::optional<ErrorFlag> apply_config(State &state, const NpuConfigInstr &instr)
   return std::visit(
       Overloaded{
           [&](CfgSetiInstr op) -> std::optional<ErrorFlag> {
-            if (op.pool > ConfigPool::md || op.slot >= NUM_CONFIG_REGS ||
-                (op.pool == ConfigPool::mc && (op.immediate & 0xe0e0)) ||
-                (op.pool == ConfigPool::vc && op.immediate > 31))
-              return ErrorFlag::illegal_inst;
-            if (op.pool == ConfigPool::mc)
-              return set_config(state, op.pool, op.slot, op.immediate & 31, op.immediate >> 8);
-            return set_config(state, op.pool, op.slot, op.immediate, 0);
+            if (op.reg_type == ConfigRegType::mc)
+              return set_config(state, op.reg_type, op.dest, op.immediate & 31, op.immediate >> 8);
+            return set_config(state, op.reg_type, op.dest, op.immediate, 0);
           },
           [&](CfgSetxInstr op) -> std::optional<ErrorFlag> {
-            if (op.pool > ConfigPool::md || op.slot >= NUM_CONFIG_REGS || op.a >= NUM_SCALAR_REGS ||
-                op.b >= NUM_SCALAR_REGS || (op.pool != ConfigPool::mc && op.b))
-              return ErrorFlag::illegal_inst;
-            return set_config(state, op.pool, op.slot, state.scalar.read_x(op.a),
+            return set_config(state, op.reg_type, op.dest, state.scalar.read_x(op.a),
                               state.scalar.read_x(op.b));
           },
           [&](CfgBindInstr op) -> std::optional<ErrorFlag> {
-            if (op.first.domain > NpuDomain::vec || op.slot >= NUM_CONFIG_REGS ||
-                static_cast<unsigned>(op.first.index + op.additional) >=
-                    register_count(op.first.domain))
-              return ErrorFlag::illegal_inst;
-            for (unsigned i = 0; i <= op.additional; ++i) {
+            for (unsigned i = 0; i <= op.last_offset; ++i) {
               auto &entry =
                   binding(state, {op.first.domain, static_cast<RegisterIndex>(op.first.index + i)});
               if (op.memory)
-                entry.md_id = op.slot;
+                entry.md_id = op.config_id;
               else
-                entry.cfg_id = op.slot;
+                entry.cfg_id = op.config_id;
             }
             return std::nullopt;
           },

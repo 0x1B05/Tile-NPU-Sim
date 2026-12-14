@@ -17,7 +17,7 @@ template <unsigned Hi, unsigned Lo> constexpr std::uint32_t field(std::uint32_t 
 inline constexpr std::uint32_t QUADRANT_RV64IM = 0b11;
 
 // R: major4 | sel3 | funct3 | aux5 | src2 | src1 | dst | q.
-// sel3[27:25] splits into a domain/pool selector and a family-specific modifier (BX, IS, etc.).
+// sel3[27:25] splits into a domain or config type and a family-specific modifier (BX, IS, etc.).
 struct NpuR {
   std::uint8_t major4;
   std::uint8_t sel2;

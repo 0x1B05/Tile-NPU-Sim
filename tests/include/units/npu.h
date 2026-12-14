@@ -105,22 +105,22 @@ constexpr std::uint32_t drain(NpuDomain domain, unsigned d, unsigned c, unsigned
   return npu_r(2, 1, 2 * code(domain), add, d, row_scale, col_scale, c);
 }
 
-constexpr std::uint32_t seti(ConfigPool pool, unsigned slot, unsigned imm) {
-  return npu_i(2, 4, static_cast<unsigned>(pool), slot, imm);
+constexpr std::uint32_t seti(ConfigRegType reg_type, unsigned dest, unsigned imm) {
+  return npu_i(2, 4, static_cast<unsigned>(reg_type), dest, imm);
 }
 
-constexpr std::uint32_t setx(ConfigPool pool, unsigned slot, unsigned a, unsigned b = 0) {
-  return npu_r(2, 5, 2 * static_cast<unsigned>(pool), 0, slot, a, b);
+constexpr std::uint32_t setx(ConfigRegType reg_type, unsigned dest, unsigned a, unsigned b = 0) {
+  return npu_r(2, 5, 2 * static_cast<unsigned>(reg_type), 0, dest, a, b);
 }
 
-constexpr std::uint32_t bind_cfg(NpuDomain domain, unsigned first, unsigned slot,
-                                 unsigned additional = 0) {
-  return npu_r(2, 6, 2 * code(domain), 0, first, slot, additional);
+constexpr std::uint32_t bind_cfg(NpuDomain domain, unsigned first, unsigned config_id,
+                                 unsigned last_offset = 0) {
+  return npu_r(2, 6, 2 * code(domain), 0, first, config_id, last_offset);
 }
 
-constexpr std::uint32_t bind_mem(NpuDomain domain, unsigned first, unsigned slot,
-                                 unsigned additional = 0) {
-  return npu_r(2, 6, 2 * code(domain) + 1, 0, first, slot, additional);
+constexpr std::uint32_t bind_mem(NpuDomain domain, unsigned first, unsigned config_id,
+                                 unsigned last_offset = 0) {
+  return npu_r(2, 6, 2 * code(domain) + 1, 0, first, config_id, last_offset);
 }
 
 constexpr std::uint32_t sys_instr(SysOp op) {

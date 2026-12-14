@@ -126,22 +126,33 @@ std::optional<DecodedInstr> decode_quant(std::uint32_t word) {
 
 std::optional<DecodedInstr> decode_seti(std::uint32_t word) {
   const auto f = encoding::NpuI::from(word);
-  return NpuConfigInstr{CfgSetiInstr{static_cast<ConfigPool>(f.sel2), f.dst, f.imm16}};
+  return NpuConfigInstr{CfgSetiInstr{
+      .reg_type = static_cast<ConfigRegType>(f.sel2),
+      .dest = f.dst,
+      .immediate = f.imm16,
+  }};
 }
 
 std::optional<DecodedInstr> decode_setx(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
-  return NpuConfigInstr{CfgSetxInstr{static_cast<ConfigPool>(f.sel2), f.dst, f.src1, f.src2}};
+  return NpuConfigInstr{CfgSetxInstr{
+      .reg_type = static_cast<ConfigRegType>(f.sel2),
+      .dest = f.dst,
+      .a = f.src1,
+      .b = f.src2,
+  }};
 }
 
 std::optional<DecodedInstr> decode_bind(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
   const auto dom = static_cast<NpuDomain>(f.sel2);
-  const auto first = f.dst;
-  const auto additional = f.src2;
-  if (static_cast<unsigned>(first) + additional >= register_count(dom)) return std::nullopt;
-  const bool memory = f.modifier;
-  return NpuConfigInstr{CfgBindInstr{{dom, first}, f.src1, additional, memory}};
+  if (unsigned(f.dst) + f.src2 >= register_count(dom)) return std::nullopt;
+  return NpuConfigInstr{CfgBindInstr{
+      .first = {dom, f.dst},
+      .config_id = f.src1,
+      .last_offset = f.src2,
+      .memory = f.modifier,
+  }};
 }
 
 template <SysOp Op> std::optional<DecodedInstr> decode_sys(std::uint32_t) { return SysInstr{Op}; }
@@ -210,7 +221,7 @@ constexpr DecodeEntry NPU_TABLE[] = {
     {"0101 000 000 00000 ????? ????? 00??? 10", decode_setx},
     {"0101 010 000 00000 00000 ????? 00??? 10", decode_setx},
     {"0101 100 000 00000 00000 ????? 00??? 10", decode_setx},
-    // CFG_BIND: D5 is the first data register, A5 the slot and B5 the additional count.
+    // CFG_BIND: D5 is the first data register, A5 the config ID and B5 the last offset.
     {"0110 0?? 000 00000 ????? 00??? ????? 10", decode_bind},
     {"0110 10? 000 00000 0???? 00??? 0???? 10", decode_bind},
     {"0110 11? 000 00000 ????? 00??? ????? 10", decode_bind},

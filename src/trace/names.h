@@ -10,9 +10,9 @@ inline const char *prefix(NpuDomain domain) {
   return names.at(static_cast<unsigned>(domain));
 }
 
-inline const char *pool_name(ConfigPool pool) {
+inline const char *config_reg_name(ConfigRegType reg_type) {
   constexpr std::array names{"mc", "vc", "md"};
-  return names.at(static_cast<unsigned>(pool));
+  return names.at(static_cast<unsigned>(reg_type));
 }
 
 inline const char *binary_name(BinaryOp op) {

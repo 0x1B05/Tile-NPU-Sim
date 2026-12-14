@@ -10,17 +10,21 @@
 
 using namespace tile_npu::test;
 
-TEST_CASE(state) {
-  tile_npu::State state{};
-  state.scalar.write_x(0, 42);
-  state.scalar.write_x(1, 42);
-  check_eq(state.scalar.read_x(0), std::uint64_t{0}, "scalar x0 is hardwired to zero");
-  check_eq(state.scalar.read_x(1), std::uint64_t{42}, "scalar x1 holds its value");
-
-  check_eq(state.mc[7].max_row, 31u, "MC reset shape");
-  check_eq(state.vc[7].max_idx, 31u, "VC reset shape");
-  check_eq(state.md[7].stride_bytes, 0u, "MD reset stride");
-  check(!state.c[3].valid, "MatC starts invalid");
+TEST_CASE(reset_restores_config_and_invalidates_matc) {
+  tile_npu::Ram ram(CODE_BASE, 64);
+  tile_npu::Simulator sim(ram);
+  auto &s = sim.state();
+  s.mc[7] = {0, 1};
+  s.vc[7] = {2};
+  s.md[7] = {128};
+  s.v[31].binding = {7, 7};
+  s.c[3].valid = true;
+  sim.reset();
+  check(s.mc[7].max_row == 31 && s.mc[7].max_col == 31, "MC reset shape");
+  check_eq(s.vc[7].max_idx, 31u, "VC reset shape");
+  check_eq(s.md[7].stride_bytes, 0u, "MD reset stride");
+  check(s.v[31].binding.cfg_id == 0 && s.v[31].binding.md_id == 0, "reset unbinds registers");
+  check(!s.c[3].valid, "reset invalidates MatC");
 }
 
 TEST_CASE(memory_and_step) {
@@ -57,8 +61,6 @@ TEST_CASE(memory_and_step) {
   check_eq(fault.error, tile_npu::ErrorFlag::inst_fault, "fetch fault status");
   check(!fault.instr, "fetch fault reports no instruction");
   check_eq(hex(sim.state().scalar.pc), hex(0x1008), "failed fetch leaves PC unchanged");
-  sim.reset(0x1002);
-  check_eq(hex(sim.state().scalar.read_x(1)), hex(0), "reset clears simulator state");
 }
 
 TEST_CASE(config_pool_aliases_and_zero_slot) {
@@ -75,17 +77,22 @@ TEST_CASE(config_pool_aliases_and_zero_slot) {
     return sim.step();
   };
   s.scalar.write_x(1, UINT64_MAX);
-  for (auto pool : {ConfigPool::mc, ConfigPool::vc, ConfigPool::md})
-    check_eq(step(setx(pool, 0, 1)).status, StepStatus::retired,
+  for (auto reg_type : {ConfigRegType::mc, ConfigRegType::vc, ConfigRegType::md})
+    check_eq(step(setx(reg_type, 0, 1)).status, StepStatus::retired,
              "zero slot ignores invalid values");
   check_eq(step(bind_cfg(vec, 29, 7, 2)).status, StepStatus::retired, "bind range");
-  check_eq(step(seti(ConfigPool::vc, 7, 2)).status, StepStatus::retired, "update shared slot");
+  check_eq(step(seti(ConfigRegType::vc, 7, 2)).status, StepStatus::retired, "update shared slot");
   for (unsigned i : {29u, 30u, 31u}) {
     check_eq(step(fill(vec, i, 0x3f80)).status, StepStatus::retired, "BF16 fill");
-    check_eq(s.v[i].data[2], 0x3f800000u, "bound shape");
-    check_eq(s.v[i].data[3], 0u, "outside shape");
+    check_eq(s.v[i].binding.cfg_id, 7u, "bind includes the last register");
+    check_eq(s.v[i].data[2], 0x3f800000u, "last active lane");
   }
-  check_eq(step(setx(ConfigPool::md, 7, 1)).error, ErrorFlag::cfg_value_err, "high bits rejected");
+  // Only the three active lanes fit at the end of RAM.
+  s.scalar.write_x(2, CODE_BASE + ram.size() - 3 * sizeof(std::uint32_t));
+  check_eq(step(mem(vec, MemOp::store, 31, 2)).status, StepStatus::retired,
+           "no inactive lane store");
+  check_eq(step(setx(ConfigRegType::md, 7, 1)).error, ErrorFlag::cfg_value_err,
+           "high bits rejected");
   check_eq(s.md[7].stride_bytes, 0u, "invalid write preserves MD");
   check_eq(s.host.err_pc.value(), s.scalar.pc, "synchronous error PC");
   check_eq(s.host.err_flags, 1u << 8, "CFG_VALUE_ERR");

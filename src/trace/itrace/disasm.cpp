@@ -230,26 +230,26 @@ std::string npu_instr(const DecodedNpuInstr &instr) {
 std::string config_instr(const NpuConfigInstr &instr) {
   std::ostringstream out;
   std::visit(Overloaded{[&](CfgSetiInstr op) {
-                          const auto name = pool_name(op.pool);
-                          out << name << ".seti " << name << unsigned(op.slot) << ", ";
-                          if (op.pool == ConfigPool::mc)
+                          const auto name = config_reg_name(op.reg_type);
+                          out << name << ".seti " << name << unsigned(op.dest) << ", ";
+                          if (op.reg_type == ConfigRegType::mc)
                             out << (op.immediate & 31) << ", " << (op.immediate >> 8);
                           else
                             out << op.immediate;
                         },
                         [&](CfgSetxInstr op) {
-                          const auto name = pool_name(op.pool);
-                          out << name << ".setx " << name << unsigned(op.slot) << ", "
+                          const auto name = config_reg_name(op.reg_type);
+                          out << name << ".setx " << name << unsigned(op.dest) << ", "
                               << x_reg(op.a);
-                          if (op.pool == ConfigPool::mc) out << ", " << x_reg(op.b);
+                          if (op.reg_type == ConfigRegType::mc) out << ", " << x_reg(op.b);
                         },
                         [&](CfgBindInstr op) {
                           out << (op.memory ? "bind.mem " : "bind.cfg ") << reg(op.first) << ", "
                               << (op.memory                           ? "md"
                                   : op.first.domain == NpuDomain::vec ? "vc"
                                                                       : "mc")
-                              << unsigned(op.slot);
-                          if (op.additional) out << ", " << unsigned(op.additional);
+                              << unsigned(op.config_id);
+                          if (op.last_offset) out << ", " << unsigned(op.last_offset);
                         }},
              instr);
   return out.str();
