@@ -11,7 +11,7 @@ constexpr bool is_rv64m(ScalarOp op) { return op >= ScalarOp::mul && op <= Scala
 
 } // namespace
 
-ExecuteResult exec_scalar_instr(const DecodedScalarInstr &instr, ExecContext &ctx) {
+ExecuteResult exec_scalar_instr(const ScalarInstr &instr, ExecContext &ctx) {
   if (is_rv64m(instr.op)) {
     return execute_rv64m(instr, ctx.state.scalar);
   }

@@ -18,29 +18,20 @@ using encoding::RiscvU;
 template <unsigned ShamtBits> using Shift = encoding::RiscvShift<ShamtBits>;
 
 // Format-driven scalar operand extraction: the format alone determines how
-// the word becomes a DecodedScalarInstr.
-DecodedScalarInstr make_instr(ScalarOp op, const RiscvR &f) {
-  return {op, {f.dest, f.src1, f.src2}};
-}
+// the word becomes a ScalarInstr.
+ScalarInstr make_instr(ScalarOp op, const RiscvR &f) { return {op, {f.dest, f.src1, f.src2}}; }
 
-DecodedScalarInstr make_instr(ScalarOp op, const RiscvI &f) {
-  return {op, {f.dest, f.src1, 0}, f.imm};
-}
+ScalarInstr make_instr(ScalarOp op, const RiscvI &f) { return {op, {f.dest, f.src1, 0}, f.imm}; }
 
-DecodedScalarInstr make_instr(ScalarOp op, const RiscvS &f) {
-  return {op, {0, f.src1, f.src2}, f.imm};
-}
+ScalarInstr make_instr(ScalarOp op, const RiscvS &f) { return {op, {0, f.src1, f.src2}, f.imm}; }
 
-DecodedScalarInstr make_instr(ScalarOp op, const RiscvB &f) {
-  return {op, {0, f.src1, f.src2}, f.imm};
-}
+ScalarInstr make_instr(ScalarOp op, const RiscvB &f) { return {op, {0, f.src1, f.src2}, f.imm}; }
 
-DecodedScalarInstr make_instr(ScalarOp op, const RiscvU &f) { return {op, {f.dest, 0, 0}, f.imm}; }
+ScalarInstr make_instr(ScalarOp op, const RiscvU &f) { return {op, {f.dest, 0, 0}, f.imm}; }
 
-DecodedScalarInstr make_instr(ScalarOp op, const RiscvJ &f) { return {op, {f.dest, 0, 0}, f.imm}; }
+ScalarInstr make_instr(ScalarOp op, const RiscvJ &f) { return {op, {f.dest, 0, 0}, f.imm}; }
 
-template <unsigned ShamtBits>
-DecodedScalarInstr make_instr(ScalarOp op, const Shift<ShamtBits> &f) {
+template <unsigned ShamtBits> ScalarInstr make_instr(ScalarOp op, const Shift<ShamtBits> &f) {
   return {op, {f.dest, f.src1, 0}, f.shamt};
 }
 
@@ -49,12 +40,12 @@ template <typename Format, ScalarOp Op> std::optional<DecodedInstr> as(std::uint
 }
 
 template <ScalarOp Op> std::optional<DecodedInstr> no_operands(std::uint32_t) {
-  return DecodedScalarInstr{Op, {0, 0, 0}};
+  return ScalarInstr{Op, {0, 0, 0}};
 }
 
 // Base implementations ignore FENCE's reserved rd, rs1, and fm settings.
 std::optional<DecodedInstr> decode_fence(std::uint32_t word) {
-  return DecodedScalarInstr{
+  return ScalarInstr{
       ScalarOp::fence, {0, 0, 0}, static_cast<std::int32_t>(encoding::field<31, 20>(word))};
 }
 

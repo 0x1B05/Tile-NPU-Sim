@@ -7,47 +7,53 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace tile_npu {
 namespace {
 
-// clang-format off
-std::size_t load_width(ScalarOp op) {
+struct ScalarMemoryOp {
+  enum class Kind { load, store };
+  Kind kind;
+  std::size_t width;
+};
+
+std::optional<ScalarMemoryOp> scalar_memory_op(ScalarOp op) {
+  using enum ScalarMemoryOp::Kind;
+  // clang-format off
   switch (op) {
-  case ScalarOp::lb: case ScalarOp::lbu: return 1;
-  case ScalarOp::lh: case ScalarOp::lhu: return 2;
-  case ScalarOp::lw: case ScalarOp::lwu: return 4;
-  case ScalarOp::ld:                     return 8;
-  default:                             return 0;
+  case ScalarOp::lb: case ScalarOp::lbu: return ScalarMemoryOp{load, 1};
+  case ScalarOp::lh: case ScalarOp::lhu: return ScalarMemoryOp{load, 2};
+  case ScalarOp::lw: case ScalarOp::lwu: return ScalarMemoryOp{load, 4};
+  case ScalarOp::ld:                     return ScalarMemoryOp{load, 8};
+  case ScalarOp::sb:                     return ScalarMemoryOp{store, 1};
+  case ScalarOp::sh:                     return ScalarMemoryOp{store, 2};
+  case ScalarOp::sw:                     return ScalarMemoryOp{store, 4};
+  case ScalarOp::sd:                     return ScalarMemoryOp{store, 8};
+  default:                               return std::nullopt;
   }
+  // clang-format on
 }
 
-// clang-format on
-
-std::size_t store_width(ScalarOp op) {
-  switch (op) {
-  case ScalarOp::sb: return 1;
-  case ScalarOp::sh: return 2;
-  case ScalarOp::sw: return 4;
-  case ScalarOp::sd: return 8;
-  default: return 0;
-  }
-}
-
-ExecuteResult execute_load(const DecodedScalarInstr &instr, ExecContext &ctx) {
-  ScalarState &scalar = ctx.state.scalar;
-  const auto width = load_width(instr.op);
+ExecuteResult execute_scalar_memory(const ScalarInstr &instr, ScalarMemoryOp access,
+                                    ExecContext &ctx) {
+  auto &scalar = ctx.state.scalar;
   const auto address = scalar.read_x(instr.regs.src1) + static_cast<std::uint64_t>(instr.imm);
-  if (address % width != 0) {
-    return access_fault(ErrorFlag::scalar_mem_misalign, address);
+  if (address % access.width != 0) return access_fault(ErrorFlag::scalar_mem_misalign, address);
+  if (address > U48_MAX - (access.width - 1))
+    return access_fault(ErrorFlag::scalar_mem_fault, address);
+
+  std::array<std::byte, sizeof(std::uint64_t)> bytes{};
+  const auto data = std::span(bytes).first(access.width);
+  if (access.kind == ScalarMemoryOp::Kind::store) {
+    store_le(scalar.read_x(instr.regs.src2), data);
+    if (!ctx.memory.write(address, data)) return access_fault(ErrorFlag::scalar_mem_fault, address);
+    return {};
   }
 
-  std::array<std::byte, 8> bytes{};
-  if (address > U48_MAX || !ctx.memory.read(address, std::span<std::byte>(bytes.data(), width))) {
-    return access_fault(ErrorFlag::scalar_mem_fault, address);
-  }
-  std::uint64_t value = load_le<std::uint64_t>(std::span<const std::byte>(bytes.data(), width));
+  if (!ctx.memory.read(address, data)) return access_fault(ErrorFlag::scalar_mem_fault, address);
+  auto value = load_le<std::uint64_t>(data);
   switch (instr.op) {
   case ScalarOp::lb: value = sign_extend<8>(value); break;
   case ScalarOp::lh: value = sign_extend<16>(value); break;
@@ -58,27 +64,12 @@ ExecuteResult execute_load(const DecodedScalarInstr &instr, ExecContext &ctx) {
   return {};
 }
 
-ExecuteResult execute_store(const DecodedScalarInstr &instr, ExecContext &ctx) {
-  ScalarState &scalar = ctx.state.scalar;
-  const auto width = store_width(instr.op);
-  const auto address = scalar.read_x(instr.regs.src1) + static_cast<std::uint64_t>(instr.imm);
-  if (address % width != 0) {
-    return access_fault(ErrorFlag::scalar_mem_misalign, address);
-  }
-
-  const auto value = scalar.read_x(instr.regs.src2);
-  std::array<std::byte, 8> bytes{};
-  store_le(value, std::span<std::byte>(bytes.data(), width));
-  if (address > U48_MAX ||
-      !ctx.memory.write(address, std::span<const std::byte>(bytes.data(), width))) {
-    return access_fault(ErrorFlag::scalar_mem_fault, address);
-  }
-  return {};
-}
-
 } // namespace
 
-ExecuteResult execute_rv64i(const DecodedScalarInstr &instr, ExecContext &ctx) {
+ExecuteResult execute_rv64i(const ScalarInstr &instr, ExecContext &ctx) {
+  if (const auto access = scalar_memory_op(instr.op))
+    return execute_scalar_memory(instr, *access, ctx);
+
   ScalarState &scalar = ctx.state.scalar;
   const auto pc = scalar.pc;
   const auto link = pc + INSTR_BYTES;
@@ -138,18 +129,6 @@ ExecuteResult execute_rv64i(const DecodedScalarInstr &instr, ExecContext &ctx) {
   case ScalarOp::bge:     return branch(signed_lhs >= signed_rhs);
   case ScalarOp::bltu:    return branch(lhs < rhs);
   case ScalarOp::bgeu:    return branch(lhs >= rhs);
-
-  case ScalarOp::lb:
-  case ScalarOp::lh:
-  case ScalarOp::lw:
-  case ScalarOp::ld:
-  case ScalarOp::lbu:
-  case ScalarOp::lhu:
-  case ScalarOp::lwu: return execute_load(instr, ctx);
-  case ScalarOp::sb:
-  case ScalarOp::sh:
-  case ScalarOp::sw:
-  case ScalarOp::sd:  return execute_store(instr, ctx);
 
   case ScalarOp::addi:    return write(lhs + imm);
   case ScalarOp::slti:    return write(signed_lhs < static_cast<std::int64_t>(instr.imm));

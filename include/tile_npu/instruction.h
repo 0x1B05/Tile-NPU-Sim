@@ -38,7 +38,7 @@ enum class ScalarOp {
   mulw,  divw,   divuw,  remw,  remuw,                    // M op-32
 };
 
-struct DecodedScalarInstr {
+struct ScalarInstr {
   ScalarOp op;
   ScalarRegs regs;
   // Signed offset/value, shift amount, or raw 12-bit FENCE control field.

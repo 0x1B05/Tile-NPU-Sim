@@ -57,16 +57,15 @@ StepResult Simulator::step() {
   ExecuteResult execution;
   if (decoded) {
     execution = std::visit(
-        Overloaded{
-            [&ctx](const DecodedScalarInstr &decoded) { return exec_scalar_instr(decoded, ctx); },
-            [&ctx](const NpuConfigInstr &op) -> ExecuteResult {
-              return {.error = apply_config(ctx.state, op)};
-            },
-            [&result](SysInstr op) -> ExecuteResult {
-              if (op.op == SysOp::kernel_end) result.status = StepStatus::done;
-              return {};
-            },
-            [&ctx](const DecodedNpuInstr &decoded) { return exec_npu_instr(decoded, ctx); }},
+        Overloaded{[&ctx](const ScalarInstr &decoded) { return exec_scalar_instr(decoded, ctx); },
+                   [&ctx](const NpuConfigInstr &op) -> ExecuteResult {
+                     return {.error = apply_config(ctx.state, op)};
+                   },
+                   [&result](SysInstr op) -> ExecuteResult {
+                     if (op.op == SysOp::kernel_end) result.status = StepStatus::done;
+                     return {};
+                   },
+                   [&ctx](const DecodedNpuInstr &decoded) { return exec_npu_instr(decoded, ctx); }},
         *decoded);
   } else {
     execution = {.error = ErrorFlag::illegal_inst};

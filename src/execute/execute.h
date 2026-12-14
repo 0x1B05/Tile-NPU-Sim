@@ -31,8 +31,8 @@ inline ExecuteResult access_fault(ErrorFlag error, std::uint64_t address) {
 }
 
 // Scalar execution
-ExecuteResult execute_rv64i(const DecodedScalarInstr &instr, ExecContext &ctx);
-ExecuteResult execute_rv64m(const DecodedScalarInstr &instr, ScalarState &scalar);
+ExecuteResult execute_rv64i(const ScalarInstr &instr, ExecContext &ctx);
+ExecuteResult execute_rv64m(const ScalarInstr &instr, ScalarState &scalar);
 
 void execute(const FillInstr &op, State &state);
 void execute(const CopyInstr &op, State &state);
@@ -47,7 +47,7 @@ void execute(const MmaInstr &op, State &state);
 void execute(const DrainInstr &op, State &state);
 void execute(const QuantInstr &op, State &state);
 
-ExecuteResult exec_scalar_instr(const DecodedScalarInstr &instr, ExecContext &ctx);
+ExecuteResult exec_scalar_instr(const ScalarInstr &instr, ExecContext &ctx);
 ExecuteResult exec_npu_instr(const DecodedNpuInstr &instr, ExecContext &ctx);
 bool valid_structure(const DecodedNpuInstr &instr);
 bool valid_operands(const DecodedNpuInstr &instr, const State &state);

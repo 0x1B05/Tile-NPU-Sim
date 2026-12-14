@@ -36,7 +36,7 @@ std::string source_name(const RegisterSource &src) {
                     src);
 }
 
-std::string scalar_instr(const DecodedScalarInstr &instr, std::uint64_t pc) {
+std::string scalar_instr(const ScalarInstr &instr, std::uint64_t pc) {
   std::ostringstream out;
   const auto rd = abi_reg(instr.regs.dest);
   const auto rs1 = abi_reg(instr.regs.src1);
@@ -258,7 +258,7 @@ std::string config_instr(const NpuConfigInstr &instr) {
 
 std::string disassemble(std::uint64_t pc, const std::optional<DecodedInstr> &decoded) {
   if (!decoded) return "illegal";
-  return std::visit(Overloaded{[&](const DecodedScalarInstr &op) { return scalar_instr(op, pc); },
+  return std::visit(Overloaded{[&](const ScalarInstr &op) { return scalar_instr(op, pc); },
                                [](const DecodedNpuInstr &op) { return npu_instr(op); },
                                [](const NpuConfigInstr &op) { return config_instr(op); },
                                [](SysInstr op) -> std::string {
