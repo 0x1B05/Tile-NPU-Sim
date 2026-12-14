@@ -30,8 +30,8 @@ TEST_CASE(isa_v1_decode_rejects_reserved_bits_and_operands) {
       mem(rt, MemOp::store_transposed, 0, 0),
       mem(acc, MemOp::load_transposed, 0, 0),
       mem(acc, MemOp::load, 16, 0),
-      mem(lt, MemOp::gather, 0, 0, 32),
-      mem(rt, MemOp::gather, 0, 0),
+      gather(lt, 0, 0, 32),
+      gather(rt, 0, 0, 0),
       fill(lt, 0, 0),
       fill(acc, 16, 0),
       fill(vec, 0, 0) | (1u << 23),
@@ -79,7 +79,7 @@ TEST_CASE(isa_v1_decode_accepts_register_and_immediate_boundaries) {
       argmax(vec, 31, 30, 31),
       mem(rt, MemOp::load_transposed, 31, 31, 1023),
       mem(lt, MemOp::store_transposed, 31, 31, 1023),
-      mem(vec, MemOp::gather, 31, 31, 31),
+      gather(vec, 31, 31, 31),
       fill(vec, 31, 0xffff),
       fillx(acc, 15, 31),
       copy(acc, 15, 15),
@@ -120,7 +120,7 @@ TEST_CASE(isa_v1_operand_fields_follow_each_format) {
   const auto row0 = std::get<MmaInstr>(data(0x00803106)); // vmma.nt.zero c1, lt2[0], rt3
   check(row0.lhs_row == 0 && !row0.accumulate, "VMMA row zero is not a full MMA");
   const auto block = std::get<MemInstr>(data(mem(rt, MemOp::load_transposed, 29, 27, 1023)));
-  check(block.reg == NpuRegister{rt, 29} && block.base == 27 && block.offset == 1023 * 32,
+  check(block.reg == NpuRegister{rt, 29} && block.base == 27 && block.offset_bytes == 1023 * 32,
         "M uimm10 spans the R aux and B slots");
   const auto immediate = std::get<FillInstr>(data(fill(vec, 31, 0x8001)));
   check_eq(std::get<std::uint16_t>(immediate.source), 0x8001u, "I keeps both ends of imm16");

@@ -59,7 +59,7 @@ TEST_CASE(itrace_isa_v1_assembly) {
   using enum NpuDomain;
   const std::pair<std::uint32_t, const char *> cases[]{
       {mem(rt, MemOp::load_transposed, 31, 7, 32), "rtload.t rt31, 1024(x7)"},
-      {mem(vec, MemOp::gather, 1, 31, 1), "vload.gather v1, (x31), v1"},
+      {gather(vec, 1, 31, 1), "vload.gather v1, (x31), v1"},
       {fill(acc, 1, 0x7fc1), "afill a1, 0x7fc1"},
       {fillx(vec, 31, 7), "vfillx v31, x7"},
       {copy(vec, 0, 2), "vcopy v0, v2"},

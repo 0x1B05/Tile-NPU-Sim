@@ -80,19 +80,30 @@ constexpr std::uint32_t default_stride(NpuDomain domain) {
   return domain == NpuDomain::vec ? element_bytes(domain) : MATRIX_EXTENT * element_bytes(domain);
 }
 
-enum class MemOp : std::uint8_t { load, store, gather, load_transposed = 4, store_transposed };
+enum class MemOp : std::uint8_t {
+  load = 0b000,
+  store = 0b001,
+  load_transposed = 0b100,
+  store_transposed = 0b101,
+};
 
 struct MemInstr {
   MemOp op;
   NpuRegister reg;
-  // Block forms use offset in bytes. Gather uses the Vec register index.
-  std::uint32_t offset = 0;
-  RegisterIndex gather_index = 0;
-  RegisterIndex base = 0;
+  RegisterIndex base;
+  std::uint32_t offset_bytes;
 
-  bool store() const { return op == MemOp::store || op == MemOp::store_transposed; }
+  bool is_store() const { return op == MemOp::store || op == MemOp::store_transposed; }
 
-  bool transpose() const { return op == MemOp::load_transposed || op == MemOp::store_transposed; }
+  bool is_transposed() const {
+    return op == MemOp::load_transposed || op == MemOp::store_transposed;
+  }
+};
+
+struct GatherInstr {
+  NpuRegister dest;
+  RegisterIndex base;
+  RegisterIndex index_vec;
 };
 
 struct ScalarRegister {

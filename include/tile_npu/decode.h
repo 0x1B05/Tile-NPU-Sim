@@ -11,7 +11,7 @@ using NpuConfigInstr = std::variant<CfgSetiInstr, CfgSetxInstr, CfgBindInstr>;
 
 // clang-format off
 using DecodedNpuInstr = std::variant<
-    MemInstr,
+    MemInstr, GatherInstr,
     FillInstr, CopyInstr, RowLaneInstr,
     EbinInstr, BcastInstr, EunInstr, FmaInstr, MaskInstr,
     ReduceInstr, ArgmaxInstr,

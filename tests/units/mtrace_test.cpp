@@ -16,7 +16,7 @@ TEST_CASE(mtrace_gather_alias_uses_original_addresses) {
   s.md[2] = {4};
   s.v[0].data = {1, 0};
   s.scalar.write_x(4, CODE_BASE + 128);
-  write_word(ram, CODE_BASE, mem(NpuDomain::vec, MemOp::gather, 0, 4, 0));
+  write_word(ram, CODE_BASE, gather(NpuDomain::vec, 0, 4, 0));
   write_word(ram, CODE_BASE + 128, 30);
   write_word(ram, CODE_BASE + 132, 20);
   check_eq(sim.step().status, StepStatus::retired, "gather");

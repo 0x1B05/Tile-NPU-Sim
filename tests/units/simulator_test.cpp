@@ -128,14 +128,16 @@ TEST_CASE(host_error_addresses_and_priority) {
   sim.reset(0);
   s.v[1].binding.cfg_id = 1;
   s.vc[1] = {0};
-  const auto gather = mem(NpuDomain::vec, MemOp::gather, 2, 5, 1);
-  check_eq(fault(gather, U48_MAX), ErrorFlag::cfg_usage_err, "usage before misalignment and range");
+  const auto gather_word = gather(NpuDomain::vec, 2, 5, 1);
+  check_eq(fault(gather_word, U48_MAX), ErrorFlag::cfg_usage_err,
+           "usage before misalignment and range");
   check(s.host.err_pc == 0 && !s.host.err_addr, "zero PC is a recorded report");
   sim.reset(0);
-  check_eq(fault(gather, U48_MAX), ErrorFlag::npu_mem_misalign, "alignment before range");
+  check_eq(fault(gather_word, U48_MAX), ErrorFlag::npu_mem_misalign, "alignment before range");
   check(s.host.err_pc == 0 && s.host.err_addr == U48_MAX, "misalignment records base");
   sim.reset(0);
-  check_eq(fault(gather, U48_MAX + 1), ErrorFlag::npu_mem_fault, "aligned out-of-range access");
+  check_eq(fault(gather_word, U48_MAX + 1), ErrorFlag::npu_mem_fault,
+           "aligned out-of-range access");
   check(!s.host.err_pc && s.host.err_addr == U48_MAX + 1,
         "asynchronous fault records address only");
   sim.reset(2);

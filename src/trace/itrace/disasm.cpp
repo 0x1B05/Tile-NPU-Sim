@@ -164,10 +164,10 @@ std::string npu_instr(const DecodedNpuInstr &instr) {
   std::visit(
       Overloaded{
           [&](const MemInstr &op) {
-            out << reg(op.reg) << ", ";
-            if (op.op != MemOp::gather) out << op.offset;
-            out << '(' << x_reg(op.base) << ')';
-            if (op.op == MemOp::gather) out << ", v" << unsigned(op.gather_index);
+            out << reg(op.reg) << ", " << op.offset_bytes << '(' << x_reg(op.base) << ')';
+          },
+          [&](const GatherInstr &op) {
+            out << reg(op.dest) << ", (" << x_reg(op.base) << "), v" << unsigned(op.index_vec);
           },
           [&](const FillInstr &op) {
             out << reg(op.dest) << ", "

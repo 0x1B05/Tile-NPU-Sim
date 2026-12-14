@@ -68,9 +68,13 @@ constexpr std::uint32_t ltdequant(unsigned acc, unsigned tile, unsigned scale) {
 }
 
 constexpr std::uint32_t mem(NpuDomain domain, MemOp op, unsigned d, unsigned base,
-                            unsigned offset_or_index = 0) {
-  return npu_r(1, 0, 2 * code(domain), static_cast<unsigned>(op), d, base, offset_or_index & 31,
-               offset_or_index >> 5);
+                            unsigned uimm10 = 0) {
+  return npu_r(1, 0, 2 * code(domain), static_cast<unsigned>(op), d, base, uimm10 & 31,
+               uimm10 >> 5);
+}
+
+constexpr std::uint32_t gather(NpuDomain domain, unsigned d, unsigned base, unsigned index_vec) {
+  return npu_r(1, 0, 2 * code(domain), 0b010, d, base, index_vec);
 }
 
 constexpr std::uint32_t fill(NpuDomain domain, unsigned d, unsigned bf16) {

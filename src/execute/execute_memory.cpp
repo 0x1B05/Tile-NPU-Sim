@@ -12,50 +12,34 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace tile_npu {
 namespace {
 
 struct AccessInfo {
+  NpuRegister reg;
+  Shape shape;
+  std::uint64_t base;
+  std::uint64_t stride;
   std::array<std::uint64_t, MATRIX_ELEMENTS> addresses{};
-  Shape shape{};
+
+  AccessInfo(const State &state, NpuRegister reg, RegisterIndex base,
+             std::uint32_t offset_bytes = 0)
+      : reg(reg), shape(bound_shape(state, reg)), base(state.scalar.read_x(base) + offset_bytes),
+        stride(bound_stride(state, reg)) {}
 };
 
-std::uint64_t element_address(const MemInstr &op, const State &state, std::uint64_t eff_addr,
-                              std::uint64_t stride, unsigned row, unsigned col) {
-  const bool is_vec = op.reg.domain == NpuDomain::vec;
-  if (op.op == MemOp::gather) {
-    const auto &indices = state.v[op.gather_index].data;
-    if (is_vec) return eff_addr + indices[col] * stride;
-    return eff_addr + indices[row] * stride + col; // LT gather selects a row of bytes.
-  }
-  if (is_vec) return eff_addr + col * stride;
-  const auto elem_bytes = element_bytes(op.reg.domain);
-  if (op.transpose()) return eff_addr + col * stride + row * elem_bytes;
-  return eff_addr + row * stride + col * elem_bytes;
-}
-
-ExecuteResult resolve_access(AccessInfo &access, const MemInstr &op, const State &state,
-                             const AddressSpace &memory) {
-  access.shape = bound_shape(state, op.reg);
-  const bool is_gather = op.op == MemOp::gather;
-  if (is_gather) {
-    const bool is_vec = op.reg.domain == NpuDomain::vec;
-    const auto index_count = bound_shape(state, {NpuDomain::vec, op.gather_index}).cols;
-    if (index_count < (is_vec ? access.shape.cols : access.shape.rows))
-      return {.error = ErrorFlag::cfg_usage_err};
-  }
-
-  const auto eff_addr = state.scalar.read_x(op.base) + op.offset;
-  const auto stride = bound_stride(state, op.reg);
-  const auto elem_bytes = element_bytes(op.reg.domain);
-  if (eff_addr % elem_bytes != 0 || stride % elem_bytes != 0)
-    return access_fault(ErrorFlag::npu_mem_misalign, eff_addr);
+template <typename Offset>
+ExecuteResult resolve_addresses(AccessInfo &access, const AddressSpace &memory, Offset offset) {
+  const auto elem_bytes = element_bytes(access.reg.domain);
+  if (access.base % elem_bytes != 0 || access.stride % elem_bytes != 0)
+    return access_fault(ErrorFlag::npu_mem_misalign, access.base);
 
   const auto addr_view = matrix_view(access.addresses);
   for (unsigned row = 0; row < access.shape.rows; ++row) {
     for (unsigned col = 0; col < access.shape.cols; ++col) {
-      const auto addr = element_address(op, state, eff_addr, stride, row, col);
+      const auto addr = access.base + offset(row, col);
       if (addr > U48_MAX - (elem_bytes - 1) || !memory.contains(addr, elem_bytes))
         return access_fault(ErrorFlag::npu_mem_fault, addr);
       addr_view.at(row, col) = addr;
@@ -101,30 +85,58 @@ ExecuteResult mem_store(const AccessInfo &access, const Reg &reg, AddressSpace &
   return {};
 }
 
-} // namespace
+template <typename Instr>
+ExecuteResult transfer(const Instr &op, const AccessInfo &access, ExecContext &ctx) {
+  bool store = false;
+  if constexpr (std::is_same_v<Instr, MemInstr>) store = op.is_store();
 
-ExecuteResult execute_memory(const MemInstr &op, ExecContext &ctx) {
-  // Resolve gather addresses while the index vector still holds its input values.
-  AccessInfo access;
-  if (const auto result = resolve_access(access, op, ctx.state, ctx.memory); result.error)
-    return result;
-
-  const auto access_mem = [&](auto &reg) {
-    const auto result = op.store() ? mem_store(access, reg.data, ctx.memory)
-                                   : mem_load(access, reg.data, ctx.memory);
+  const auto transfer_reg = [&](auto &reg) {
+    const auto result =
+        store ? mem_store(access, reg.data, ctx.memory) : mem_load(access, reg.data, ctx.memory);
 #ifdef CONFIG_MTRACE
-    if (ctx.trace && !result.error)
-      trace_memory(op, ctx.state, access.shape, access.addresses, *ctx.trace);
+    if (ctx.trace && !result.error) trace_memory(op, ctx, access.shape, access.addresses);
 #endif
     return result;
   };
-  switch (op.reg.domain) {
-  case NpuDomain::lt: return access_mem(ctx.state.lt[op.reg.index]);
-  case NpuDomain::rt: return access_mem(ctx.state.rt[op.reg.index]);
-  case NpuDomain::acc: return access_mem(ctx.state.a[op.reg.index]);
-  case NpuDomain::vec: return access_mem(ctx.state.v[op.reg.index]);
+  const auto index = access.reg.index;
+  switch (access.reg.domain) {
+  case NpuDomain::lt: return transfer_reg(ctx.state.lt[index]);
+  case NpuDomain::rt: return transfer_reg(ctx.state.rt[index]);
+  case NpuDomain::acc: return transfer_reg(ctx.state.a[index]);
+  case NpuDomain::vec: return transfer_reg(ctx.state.v[index]);
   default: unreachable("invalid memory register domain");
   }
+}
+
+} // namespace
+
+ExecuteResult execute_memory(const MemInstr &op, ExecContext &ctx) {
+  AccessInfo access(ctx.state, op.reg, op.base, op.offset_bytes);
+  const auto elem_bytes = element_bytes(op.reg.domain);
+  const auto result = resolve_addresses(access, ctx.memory, [&](unsigned row, unsigned col) {
+    if (op.reg.domain == NpuDomain::vec) return col * access.stride;
+    if (op.is_transposed()) std::swap(row, col);
+    return row * access.stride + col * elem_bytes;
+  });
+  if (result.error) return result;
+  return transfer(op, access, ctx);
+}
+
+ExecuteResult execute_memory(const GatherInstr &op, ExecContext &ctx) {
+  AccessInfo access(ctx.state, op.dest, op.base);
+  const bool vector = op.dest.domain == NpuDomain::vec;
+  const auto index_count = bound_shape(ctx.state, {NpuDomain::vec, op.index_vec}).cols;
+  if (index_count < (vector ? access.shape.cols : access.shape.rows))
+    return {.error = ErrorFlag::cfg_usage_err};
+
+  // Resolve every address before a load can overwrite the index vector.
+  const auto &indices = ctx.state.v[op.index_vec].data;
+  const auto result = resolve_addresses(access, ctx.memory, [&](unsigned row, unsigned col) {
+    if (vector) return indices[col] * access.stride;
+    return indices[row] * access.stride + col;
+  });
+  if (result.error) return result;
+  return transfer(op, access, ctx);
 }
 
 } // namespace tile_npu

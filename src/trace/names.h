@@ -22,10 +22,12 @@ inline const char *binary_name(BinaryOp op) {
 }
 
 inline std::string mnemonic(const MemInstr &op) {
-  return std::string(prefix(op.reg.domain)) + (op.store() ? "store" : "load") +
-         (op.transpose()           ? ".t"
-          : op.op == MemOp::gather ? ".gather"
-                                   : "");
+  return std::string(prefix(op.reg.domain)) + (op.is_store() ? "store" : "load") +
+         (op.is_transposed() ? ".t" : "");
+}
+
+inline std::string mnemonic(const GatherInstr &op) {
+  return std::string(prefix(op.dest.domain)) + "load.gather";
 }
 
 inline std::string mnemonic(const FillInstr &op) {

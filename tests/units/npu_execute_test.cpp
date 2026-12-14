@@ -116,11 +116,11 @@ TEST_CASE(executor_vec_and_lt_gather_read_indices_before_writing) {
   setup_matrix(f.state, {2, 1});
   f.state.md[1] = {4};
   f.state.lt[0].binding.md_id = 1;
-  check(!run(f, mem(lt, MemOp::gather, 0, 1, 0), {{1, CODE_BASE}}),
+  check(!run(f, gather(lt, 0, 1, 0), {{1, CODE_BASE}}),
         "LT gather selects one memory row per index");
   check_eq(f.state.lt[0].data[0], std::uint8_t{0x84}, "first gathered row");
   check_eq(f.state.lt[0].data[33], std::uint8_t{0x43}, "contiguous LT columns");
-  check(!run(f, mem(vec, MemOp::gather, 0, 1, 0), {{1, CODE_BASE}}),
+  check(!run(f, gather(vec, 0, 1, 0), {{1, CODE_BASE}}),
         "Vec gather allows index/destination aliasing");
   check_eq(f.state.v[0].data[2], 0x11121314u, "last gathered lane");
   check_eq(f.state.v[0].data[0], 0x81828384u, "first gathered lane");
@@ -133,10 +133,11 @@ TEST_CASE(executor_memory_fault_priority_and_zero_stride) {
   f.state.v[1].binding.cfg_id = 2;
   f.state.v[0].binding.md_id = 1;
   f.state.md[1] = {3};
-  const auto gather = mem(vec, MemOp::gather, 0, 1, 1);
-  check_eq(run(f, gather, {{1, U48_MAX}}), ErrorFlag::cfg_usage_err, "shape before alignment");
+  const auto gather_word = gather(vec, 0, 1, 1);
+  check_eq(run(f, gather_word, {{1, U48_MAX}}), ErrorFlag::cfg_usage_err, "shape before alignment");
   f.state.v[1].binding.cfg_id = 1;
-  check_eq(run(f, gather, {{1, U48_MAX}}), ErrorFlag::npu_mem_misalign, "alignment before range");
+  check_eq(run(f, gather_word, {{1, U48_MAX}}), ErrorFlag::npu_mem_misalign,
+           "alignment before range");
   f.state.md[1] = {4};
   f.state.v[1].data = {0, UINT32_MAX};
   const auto store = mem(vec, MemOp::store, 0, 1);
@@ -144,7 +145,8 @@ TEST_CASE(executor_memory_fault_priority_and_zero_stride) {
   check_eq(run(f, store, {{1, CODE_BASE + 0xfc}}), ErrorFlag::npu_mem_fault,
            "range checked across the entire transfer");
   check_eq(read_word(f.memory, CODE_BASE + 0xfc), 0u, "faulting store has no partial write");
-  check_eq(run(f, gather, {{1, CODE_BASE}}), ErrorFlag::npu_mem_fault, "unsigned gather indices");
+  check_eq(run(f, gather_word, {{1, CODE_BASE}}), ErrorFlag::npu_mem_fault,
+           "unsigned gather indices");
   f.state.md[1] = {0};
   check(!run(f, store, {{1, CODE_BASE}}), "zero stride valid");
   check_eq(read_word(f.memory, CODE_BASE), 2u, "ascending lane stores overwrite the same address");

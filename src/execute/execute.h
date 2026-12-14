@@ -55,4 +55,5 @@ ExecuteResult exec_scalar_instr(const ScalarInstr &instr, ExecContext &ctx);
 ExecuteResult exec_npu_instr(const DecodedNpuInstr &instr, ExecContext &ctx);
 bool valid_operands(const DecodedNpuInstr &instr, const State &state);
 ExecuteResult execute_memory(const MemInstr &op, ExecContext &ctx);
+ExecuteResult execute_memory(const GatherInstr &op, ExecContext &ctx);
 } // namespace tile_npu

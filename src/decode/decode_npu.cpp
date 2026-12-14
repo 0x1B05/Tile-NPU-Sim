@@ -90,14 +90,21 @@ std::optional<DecodedInstr> decode_argmax(std::uint32_t word) {
 std::optional<DecodedInstr> decode_block(std::uint32_t word) {
   const auto f = encoding::NpuM::from(word);
   const auto dom = static_cast<NpuDomain>(f.sel2);
-  const auto offset = f.uimm10 * default_stride(dom);
-  return DecodedNpuInstr{MemInstr{static_cast<MemOp>(f.funct3), {dom, f.dst}, offset, 0, f.base}};
+  return DecodedNpuInstr{MemInstr{
+      .op = static_cast<MemOp>(f.funct3),
+      .reg = {dom, f.dst},
+      .base = f.base,
+      .offset_bytes = f.uimm10 * default_stride(dom),
+  }};
 }
 
 std::optional<DecodedInstr> decode_gather(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
-  return DecodedNpuInstr{
-      MemInstr{MemOp::gather, {static_cast<NpuDomain>(f.sel2), f.dst}, 0, f.src2, f.src1}};
+  return DecodedNpuInstr{GatherInstr{
+      .dest = {static_cast<NpuDomain>(f.sel2), f.dst},
+      .base = f.src1,
+      .index_vec = f.src2,
+  }};
 }
 
 std::optional<DecodedInstr> decode_fill(std::uint32_t word) {

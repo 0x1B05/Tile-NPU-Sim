@@ -72,9 +72,9 @@ bool valid_operands(const DecodedNpuInstr &instr, const State &state) {
             return d == shape(op.src) && shape(op.scale).cols == d.rows;
           },
           [](const FillInstr &) { return true; },
-          [](const MemInstr &) {
+          [](const MemInstr &) -> bool { unreachable("memory validation uses the address space"); },
+          [](const GatherInstr &) -> bool {
             unreachable("memory validation uses the address space");
-            return false;
           },
       },
       instr);
