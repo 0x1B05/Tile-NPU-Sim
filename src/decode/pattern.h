@@ -38,12 +38,22 @@ struct Pattern {
 
 using DecodeHandler = std::optional<DecodedInstr> (*)(std::uint32_t word);
 
-// A decode table is scanned in order and the first matching entry wins, so
-// specific instruction patterns come before catch-alls.
 struct DecodeEntry {
   Pattern pattern;
   DecodeHandler handler;
 };
+
+template <std::size_t N> consteval bool disjoint(const DecodeEntry (&table)[N]) {
+  for (std::size_t i = 0; i < N; ++i) {
+    const auto &a = table[i].pattern;
+    for (std::size_t j = i + 1; j < N; ++j) {
+      const auto &b = table[j].pattern;
+      // Two patterns overlap unless they disagree on at least one shared fixed bit.
+      if (((a.key ^ b.key) & a.mask & b.mask) == 0) return false;
+    }
+  }
+  return true;
+}
 
 template <std::size_t N>
 std::optional<DecodedInstr> match(const DecodeEntry (&table)[N], std::uint32_t word) {
@@ -54,7 +64,5 @@ std::optional<DecodedInstr> match(const DecodeEntry (&table)[N], std::uint32_t w
   }
   return std::nullopt;
 }
-
-inline std::optional<DecodedInstr> illegal(std::uint32_t) { return std::nullopt; }
 
 } // namespace tile_npu

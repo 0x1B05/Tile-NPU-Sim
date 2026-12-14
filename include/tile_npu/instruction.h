@@ -46,7 +46,13 @@ struct ScalarInstr {
 };
 
 // clang-format on
-enum class NpuDomain : std::uint8_t { lt, rt, acc, vec, matc };
+enum class NpuDomain : std::uint8_t {
+  lt = 0b00,
+  rt = 0b01,
+  acc = 0b10,
+  vec = 0b11,
+  matc = 4, // Not encoded by dom2.
+};
 
 struct NpuRegister {
   NpuDomain domain = NpuDomain::lt;
@@ -105,7 +111,12 @@ struct CopyInstr {
   NpuRegister src;
 };
 
-enum class RowLaneOp : std::uint8_t { insert_row, extract_row, insert_lane, broadcast_lane };
+enum class RowLaneOp : std::uint8_t {
+  insert_row = 0b000,
+  extract_row = 0b001,
+  insert_lane = 0b010,
+  broadcast_lane = 0b011,
+};
 
 struct RowLaneInstr {
   RowLaneOp op;
@@ -114,7 +125,13 @@ struct RowLaneInstr {
   LaneIndex index;
 };
 
-enum class BinaryOp : std::uint8_t { add, sub, mul, min, max };
+enum class BinaryOp : std::uint8_t {
+  add = 0b000,
+  sub = 0b001,
+  mul = 0b010,
+  min = 0b011,
+  max = 0b100,
+};
 
 struct EbinInstr {
   BinaryOp op;
@@ -131,7 +148,13 @@ struct BcastInstr {
   bool by_col;
 };
 
-enum class UnaryOp : std::uint8_t { abs, neg, exp2, rcp, rsqrt };
+enum class UnaryOp : std::uint8_t {
+  abs = 0b000,
+  neg = 0b001,
+  exp2 = 0b010,
+  rcp = 0b011,
+  rsqrt = 0b100,
+};
 
 struct EunInstr {
   UnaryOp op;
@@ -148,7 +171,7 @@ struct FmaInstr {
 
 inline constexpr std::array MASK_FILLS{0u, 0x3f800000u, 0xbf800000u, 0x7f800000u, 0xff800000u};
 
-enum class MaskOp : std::uint8_t { tail, tril };
+enum class MaskOp : std::uint8_t { tail = 0b000, tril = 0b001 };
 
 struct MaskInstr {
   MaskOp op;
@@ -211,7 +234,7 @@ struct CfgBindInstr {
   bool memory;
 };
 
-enum class SysOp : std::uint8_t { fence_mem, fence_all, kernel_end };
+enum class SysOp : std::uint8_t { fence_mem = 0b000, fence_all = 0b001, kernel_end = 0b010 };
 
 struct SysInstr {
   SysOp op;

@@ -14,27 +14,44 @@ std::optional<DecodedInstr> decode_ebin(std::uint32_t word) {
   const bool bx = f.modifier;
   const RegisterSource rhs =
       bx ? RegisterSource{ScalarRegister{f.src2}} : RegisterSource{NpuRegister{dom, f.src2}};
-  return DecodedNpuInstr{
-      EbinInstr{static_cast<BinaryOp>(f.funct3), {dom, f.dst}, {dom, f.src1}, rhs}};
+  return DecodedNpuInstr{EbinInstr{
+      .op = static_cast<BinaryOp>(f.funct3),
+      .dest = {dom, f.dst},
+      .lhs = {dom, f.src1},
+      .rhs = rhs,
+  }};
 }
 
 std::optional<DecodedInstr> decode_bcast(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
-  const bool by_col = f.modifier;
   return DecodedNpuInstr{BcastInstr{
-      static_cast<BinaryOp>(f.funct3), {acc, f.dst}, {acc, f.src1}, {vec, f.src2}, by_col}};
+      .op = static_cast<BinaryOp>(f.funct3),
+      .dest = {acc, f.dst},
+      .matrix = {acc, f.src1},
+      .vector = {vec, f.src2},
+      .by_col = f.modifier,
+  }};
 }
 
 std::optional<DecodedInstr> decode_unary(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
   const auto dom = static_cast<NpuDomain>(f.sel2);
-  return DecodedNpuInstr{EunInstr{static_cast<UnaryOp>(f.funct3), {dom, f.dst}, {dom, f.src1}}};
+  return DecodedNpuInstr{EunInstr{
+      .op = static_cast<UnaryOp>(f.funct3),
+      .dest = {dom, f.dst},
+      .src = {dom, f.src1},
+  }};
 }
 
 std::optional<DecodedInstr> decode_fma(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
   const auto dom = static_cast<NpuDomain>(f.sel2);
-  return DecodedNpuInstr{FmaInstr{{dom, f.dst}, {dom, f.src1}, {dom, f.src2}, {dom, f.aux5}}};
+  return DecodedNpuInstr{FmaInstr{
+      .dest = {dom, f.dst},
+      .lhs = {dom, f.src1},
+      .rhs = {dom, f.src2},
+      .addend = {dom, f.aux5},
+  }};
 }
 
 std::optional<DecodedInstr> decode_mask(std::uint32_t word) {
@@ -43,7 +60,12 @@ std::optional<DecodedInstr> decode_mask(std::uint32_t word) {
   if (fill >= MASK_FILLS.size()) return std::nullopt;
   const auto dom = static_cast<NpuDomain>(f.sel2);
   return DecodedNpuInstr{MaskInstr{
-      static_cast<MaskOp>(f.funct3), {dom, f.dst}, {dom, f.src1}, MASK_FILLS[fill], f.src2}};
+      .op = static_cast<MaskOp>(f.funct3),
+      .dest = {dom, f.dst},
+      .src = {dom, f.src1},
+      .fill = MASK_FILLS[fill],
+      .bounds = f.src2,
+  }};
 }
 
 std::optional<DecodedInstr> decode_reduce(std::uint32_t word) {
@@ -93,14 +115,22 @@ LaneIndex row_lane_index(const encoding::NpuR &f) {
 template <RowLaneOp Op, NpuDomain Dest, NpuDomain Src>
 std::optional<DecodedInstr> decode_row_lane(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
-  return DecodedNpuInstr{
-      RowLaneInstr{Op, {Dest, f.dst}, NpuRegister{Src, f.src1}, row_lane_index(f)}};
+  return DecodedNpuInstr{RowLaneInstr{
+      .op = Op,
+      .dest = {Dest, f.dst},
+      .src = NpuRegister{Src, f.src1},
+      .index = row_lane_index(f),
+  }};
 }
 
 std::optional<DecodedInstr> decode_insert_lane(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
   return DecodedNpuInstr{RowLaneInstr{
-      RowLaneOp::insert_lane, {vec, f.dst}, ScalarRegister{f.src1}, row_lane_index(f)}};
+      .op = RowLaneOp::insert_lane,
+      .dest = {vec, f.dst},
+      .src = ScalarRegister{f.src1},
+      .index = row_lane_index(f),
+  }};
 }
 
 std::optional<DecodedInstr> decode_mma(std::uint32_t word) {
@@ -231,6 +261,8 @@ constexpr DecodeEntry NPU_TABLE[] = {
     {"0111 000 010 00000 00000 00000 00000 10", decode_sys<SysOp::kernel_end>},
 };
 // clang-format on
+
+static_assert(disjoint(NPU_TABLE), "overlapping NPU encodings");
 
 } // namespace
 
