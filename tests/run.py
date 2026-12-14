@@ -9,6 +9,7 @@ xmake.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -31,10 +32,7 @@ def path_arg(value: str | None, default: Path) -> Path:
 
 def run(cmd: list[str], *, check: bool = False) -> subprocess.CompletedProcess[str]:
     print("+ " + " ".join(cmd), flush=True)
-    result = subprocess.run(cmd, cwd=ROOT, text=True)
-    if check and result.returncode != 0:
-        raise MissingPrerequisite("command failed: " + " ".join(cmd))
-    return result
+    return subprocess.run(cmd, cwd=ROOT, text=True, check=check)
 
 
 def xmake_build(targets: list[str]) -> None:
@@ -51,17 +49,14 @@ def find_artifact(name: str, explicit: str | None, build_dir: Path) -> Path:
             raise MissingPrerequisite(f"missing artifact: {path}")
         return path
 
-    if not build_dir.is_dir():
-        raise MissingPrerequisite(f"missing build directory: {build_dir}")
     candidates = [
         path
         for path in build_dir.rglob(name)
-        if path.is_file() and path.name == name and path.parent.name != ".objs"
+        if path.is_file() and path.parent.name != ".objs"
     ]
     if not candidates:
         raise MissingPrerequisite(f"cannot find {name} under {build_dir}")
-    candidates.sort(key=lambda path: path.stat().st_mtime, reverse=True)
-    return candidates[0]
+    return max(candidates, key=lambda path: path.stat().st_mtime)
 
 
 def build_dirs(args: argparse.Namespace) -> tuple[Path, Path, Path]:
@@ -105,7 +100,7 @@ def suite_guest(args: argparse.Namespace) -> int:
         capture_output=True,
     )
     if listed.returncode != 0:
-        raise MissingPrerequisite("sim_guest_tests --list failed")
+        return listed.returncode
     driver_names = [
         name
         for name in listed.stdout.splitlines()
@@ -145,7 +140,7 @@ def suite_riscv_tests(args: argparse.Namespace) -> int:
             raise MissingPrerequisite(
                 "external/riscv-tests is missing; run scripts/fetch_riscv_tests.sh"
             )
-        xmake_build(["riscv_tests"])
+        xmake_build(["riscv_tests", "sim"])
 
     simulator = find_artifact("sim", args.simulator, build_dir)
     image_dir = guest_dir / "riscv-tests"
@@ -180,13 +175,7 @@ def suite_qwen3(args: argparse.Namespace) -> int:
     if not snapshot_app.is_file():
         raise MissingPrerequisite(f"missing snapshot app: {snapshot_app}")
 
-    probe = subprocess.run(
-        [sys.executable, "-c", "import numpy"],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-    )
-    if probe.returncode != 0:
+    if importlib.util.find_spec("numpy") is None:
         raise MissingPrerequisite("Qwen3 tiny regression needs Python numpy")
 
     blob = app_dir / "tiny.q3b"
@@ -195,7 +184,6 @@ def suite_qwen3(args: argparse.Namespace) -> int:
     snapshot = app_dir / "tiny_snapshot.bin"
     convert = ROOT / "scripts" / "qwen3" / "convert.py"
     check = ROOT / "scripts" / "qwen3" / "tiny_check.py"
-    app_dir.mkdir(parents=True, exist_ok=True)
 
     result = run(
         [
@@ -275,6 +263,10 @@ def main(argv: list[str] | None = None) -> int:
     for suite in selected:
         try:
             result = run_suite(args, suite)
+        except subprocess.CalledProcessError as error:
+            print(f"[FAIL] {suite}: {error}", file=sys.stderr)
+            failed = True
+            continue
         except MissingPrerequisite as error:
             if args.suite == "all" and not args.strict and suite not in ("host", "guest"):
                 print(f"[SKIP] {suite}: {error}", file=sys.stderr)
