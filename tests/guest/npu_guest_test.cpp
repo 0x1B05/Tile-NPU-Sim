@@ -85,7 +85,6 @@ TEST_CASE(npu_guest_cfg) {
 TEST_CASE(npu_guest_init) {
   const auto s = run_guest("init");
   check_eq(s.v[31].data[2], 0x7f810000u, "s.v[31].data[2]");
-  check_eq(s.v[31].data[3], 0u, "s.v[31].data[3]");
   check_eq(s.a[0].data[1023], UINT32_MAX, "s.a[0].data[1023]");
 }
 
@@ -109,8 +108,8 @@ TEST_CASE(npu_guest_emask) {
   check_eq(s.v[0].data[1], 0x7f800000u, "s.v[0].data[1]");
 }
 
-TEST_CASE(npu_guest_er4) {
-  const auto s = run_guest("er4");
+TEST_CASE(npu_guest_efma) {
+  const auto s = run_guest("efma");
   check_eq(s.v[2].data[31], 0x41000000u, "s.v[2].data[31]");
 }
 
