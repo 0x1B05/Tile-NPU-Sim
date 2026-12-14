@@ -58,12 +58,9 @@ def parse_snapshot(path):
         if kind not in SNAPSHOT_KINDS:
             raise ValueError(f"{path}: bad snapshot kind {kind}")
         dtype, kind_name = SNAPSHOT_KINDS[kind]
-        payload = data[offset + 32 : offset + 32 + nbytes]
-        if len(payload) != nbytes:
-            raise ValueError(f"{path}: truncated snapshot payload")
-        values = np.frombuffer(payload, dtype=dtype, count=count).copy()
-        if values.nbytes != nbytes:
+        if nbytes != count * np.dtype(dtype).itemsize or offset + 32 + nbytes > used:
             raise ValueError(f"{path}: snapshot size mismatch for {name!r}")
+        values = np.frombuffer(data, dtype=dtype, count=count, offset=offset + 32)
         label = name.split(b"\0", 1)[0].decode()
         out.append((label, kind_name, values))
         offset += 32 + nbytes
@@ -143,7 +140,6 @@ def main():
     r_ids = generated_ids(ref_text, "ref generated: ")
     if g_ids is None or r_ids is None:
         failures.append(f"generated ids missing: guest {g_ids} vs ref {r_ids}")
-        r_ids = r_ids or []
     elif g_ids != r_ids:
         failures.append(f"generated ids differ: guest {g_ids} vs ref {r_ids}")
 

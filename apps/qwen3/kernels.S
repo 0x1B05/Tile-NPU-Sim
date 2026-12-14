@@ -1,10 +1,6 @@
 # Qwen3 RV64IM + Tile-NPU ISA v1 kernels. Shape and stride bindings default
 # to slot zero at call boundaries. Kernels restore any bindings they borrow.
     .include "npu.inc"
-    .bss
-    .align 3
-    .globl qwen3_debug_qtile
-qwen3_debug_qtile: .skip 8
     .text
     .globl qwen3_fence_mem
 qwen3_fence_mem:
@@ -39,11 +35,6 @@ qwen3_quant_act:
     add a0, a0, t2
     .endr
 .Lqa_done:
-    la t0, qwen3_debug_qtile
-    ld t1, 0(t0)
-    beqz t1, 1f
-    LTSTORE 2, X_T1
-1:
     VC_SETI 1, 0
     BIND_CFG VEC, 0, 1
     addi sp, sp, -16
