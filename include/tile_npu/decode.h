@@ -9,9 +9,14 @@ namespace tile_npu {
 
 using NpuConfigInstr = std::variant<CfgSetiInstr, CfgSetxInstr, CfgBindInstr>;
 
-using DecodedNpuInstr =
-    std::variant<MemInstr, FillInstr, CopyInstr, RowLaneInstr, EbinInstr, BcastInstr, EunInstr,
-                 FmaInstr, MaskInstr, ReduceInstr, MmaInstr, DrainInstr, QuantInstr>;
+// clang-format off
+using DecodedNpuInstr = std::variant<
+    MemInstr,
+    FillInstr, CopyInstr, RowLaneInstr,
+    EbinInstr, BcastInstr, EunInstr, FmaInstr, MaskInstr,
+    ReduceInstr, ArgmaxInstr,
+    MmaInstr, DrainInstr, QuantInstr>;
+// clang-format on
 
 using DecodedInstr = std::variant<ScalarInstr, SysInstr, DecodedNpuInstr, NpuConfigInstr>;
 

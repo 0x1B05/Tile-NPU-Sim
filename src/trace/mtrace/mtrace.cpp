@@ -120,7 +120,11 @@ void trace_npu_dataflow(const DecodedNpuInstr &instr, const State &state, Mtrace
                  [&](const ReduceInstr &op) {
                    src(op.src, "src");
                    dst(op.dest);
-                   if (op.op == ReduceOp::argmax) dst(op.value_dest);
+                 },
+                 [&](const ArgmaxInstr &op) {
+                   src(op.src, "src");
+                   dst(op.index_dest);
+                   dst(op.value_dest);
                  },
                  [&](const MmaInstr &op) {
                    auto a = shape(op.lhs);

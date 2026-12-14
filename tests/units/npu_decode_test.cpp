@@ -109,6 +109,14 @@ TEST_CASE(isa_v1_operand_fields_follow_each_format) {
           "expected NPU data instruction");
     return std::get<DecodedNpuInstr>(*decoded);
   };
+  // Fixed instruction words keep these checks independent of the test encoder's enums.
+  const auto max = std::get<EbinInstr>(data(0x0d003104)); // vmax v1, v2, v3
+  check(max.op == BinaryOp::max && max.dest == NpuRegister{vec, 1}, "E_BIN funct3 and domain");
+  const auto absmax = std::get<ReduceInstr>(data(0x59000104)); // areduce.rows.absmax v1, a2
+  check(absmax.op == ReduceOp::absmax && absmax.src == NpuRegister{acc, 2}, "absmax after argmax");
+  const auto arg = std::get<ArgmaxInstr>(data(0x5cc03104)); // vreduce.argmax v1, v3, v2
+  check(arg.index_dest.index == 1 && arg.value_dest.index == 3 && arg.src.index == 2,
+        "argmax destinations");
   const auto row0 = std::get<MmaInstr>(data(0x00803106)); // vmma.nt.zero c1, lt2[0], rt3
   check(row0.lhs_row == 0 && !row0.accumulate, "VMMA row zero is not a full MMA");
   const auto block = std::get<MemInstr>(data(mem(rt, MemOp::load_transposed, 29, 27, 1023)));

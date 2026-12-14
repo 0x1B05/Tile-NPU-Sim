@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tile_npu/instruction.h"
+#include "utils/common.h"
 #include <array>
 #include <string>
 
@@ -64,9 +65,18 @@ inline std::string mnemonic(const MaskInstr &op) {
 }
 
 inline std::string mnemonic(const ReduceInstr &op) {
-  constexpr std::array names{"sum", "max", "sumsq", "argmax", "absmax"};
-  return std::string(op.src.domain == NpuDomain::acc ? "areduce.rows." : "vreduce.") +
-         names.at(static_cast<unsigned>(op.op));
+  const std::string prefix = op.src.domain == NpuDomain::acc ? "areduce.rows." : "vreduce.";
+  switch (op.op) {
+  case ReduceOp::sum: return prefix + "sum";
+  case ReduceOp::max: return prefix + "max";
+  case ReduceOp::sumsq: return prefix + "sumsq";
+  case ReduceOp::absmax: return prefix + "absmax";
+  default: unreachable("unknown reduction");
+  }
+}
+
+inline std::string mnemonic(const ArgmaxInstr &op) {
+  return op.src.domain == NpuDomain::acc ? "areduce.rows.argmax" : "vreduce.argmax";
 }
 
 inline std::string mnemonic(const MmaInstr &op) {

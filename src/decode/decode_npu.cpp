@@ -70,10 +70,21 @@ std::optional<DecodedInstr> decode_mask(std::uint32_t word) {
 
 std::optional<DecodedInstr> decode_reduce(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
-  const auto op = static_cast<ReduceOp>(f.funct3);
-  if (op == ReduceOp::argmax && f.dst == f.src2) return std::nullopt;
-  return DecodedNpuInstr{
-      ReduceInstr{op, {vec, f.dst}, {static_cast<NpuDomain>(f.sel2), f.src1}, {vec, f.src2}}};
+  return DecodedNpuInstr{ReduceInstr{
+      .op = static_cast<ReduceOp>(f.funct3),
+      .dest = {vec, f.dst},
+      .src = {static_cast<NpuDomain>(f.sel2), f.src1},
+  }};
+}
+
+std::optional<DecodedInstr> decode_argmax(std::uint32_t word) {
+  const auto f = encoding::NpuR::from(word);
+  if (f.dst == f.src2) return std::nullopt;
+  return DecodedNpuInstr{ArgmaxInstr{
+      .index_dest = {vec, f.dst},
+      .value_dest = {vec, f.src2},
+      .src = {static_cast<NpuDomain>(f.sel2), f.src1},
+  }};
 }
 
 std::optional<DecodedInstr> decode_block(std::uint32_t word) {
@@ -224,8 +235,8 @@ constexpr DecodeEntry NPU_TABLE[] = {
     {"0101 110 00? 00000 00000 ????? ????? 00", decode_reduce},
     {"0101 100 010 00000 00000 0???? ????? 00", decode_reduce},
     {"0101 110 010 00000 00000 ????? ????? 00", decode_reduce},
-    {"0101 100 011 00000 ????? 0???? ????? 00", decode_reduce},
-    {"0101 110 011 00000 ????? ????? ????? 00", decode_reduce},
+    {"0101 100 011 00000 ????? 0???? ????? 00", decode_argmax},
+    {"0101 110 011 00000 ????? ????? ????? 00", decode_argmax},
     {"0101 100 100 00000 00000 0???? ????? 00", decode_reduce},
 
     // MEM: block forms carry uimm10, gather carries vIdx in B5.

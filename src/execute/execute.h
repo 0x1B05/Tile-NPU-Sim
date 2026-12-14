@@ -46,6 +46,7 @@ void execute(const EunInstr &op, State &state);
 void execute(const FmaInstr &op, State &state);
 void execute(const MaskInstr &op, State &state);
 void execute(const ReduceInstr &op, State &state);
+void execute(const ArgmaxInstr &op, State &state);
 void execute(const MmaInstr &op, State &state);
 void execute(const DrainInstr &op, State &state);
 void execute(const QuantInstr &op, State &state);

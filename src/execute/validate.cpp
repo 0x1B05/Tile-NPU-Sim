@@ -48,10 +48,12 @@ bool valid_operands(const DecodedNpuInstr &instr, const State &state) {
           },
           [&](const MaskInstr &op) { return shape(op.dest) == shape(op.src); },
           [&](const ReduceInstr &op) {
+            return op.src.domain == vec || shape(op.dest).cols == shape(op.src).rows;
+          },
+          [&](const ArgmaxInstr &op) {
             if (op.src.domain == vec) return true;
             const auto rows = shape(op.src).rows;
-            return shape(op.dest).cols == rows &&
-                   (op.op != ReduceOp::argmax || shape(op.value_dest).cols == rows);
+            return shape(op.index_dest).cols == rows && shape(op.value_dest).cols == rows;
           },
           [&](const MmaInstr &op) {
             const auto a = shape(op.lhs);

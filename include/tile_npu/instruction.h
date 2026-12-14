@@ -182,13 +182,23 @@ struct MaskInstr {
   RegisterIndex bounds;
 };
 
-enum class ReduceOp : std::uint8_t { sum, max, sumsq, argmax, absmax };
+enum class ReduceOp : std::uint8_t {
+  sum = 0b000,
+  max = 0b001,
+  sumsq = 0b010,
+  absmax = 0b100,
+};
 
 struct ReduceInstr {
   ReduceOp op;
-  NpuRegister dest; // Argmax index for the dual-destination form.
+  NpuRegister dest;
   NpuRegister src;
+};
+
+struct ArgmaxInstr {
+  NpuRegister index_dest;
   NpuRegister value_dest;
+  NpuRegister src;
 };
 
 struct MmaInstr {

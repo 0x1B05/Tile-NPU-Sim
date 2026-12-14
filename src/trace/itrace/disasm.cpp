@@ -206,10 +206,9 @@ std::string npu_instr(const DecodedNpuInstr &instr) {
                                                        : "-inf";
             out << reg(op.dest) << ", " << reg(op.src) << ", " << x_reg(op.bounds) << ", " << fill;
           },
-          [&](const ReduceInstr &op) {
-            out << reg(op.dest) << ", ";
-            if (op.op == ReduceOp::argmax) out << reg(op.value_dest) << ", ";
-            out << reg(op.src);
+          [&](const ReduceInstr &op) { out << reg(op.dest) << ", " << reg(op.src); },
+          [&](const ArgmaxInstr &op) {
+            out << reg(op.index_dest) << ", " << reg(op.value_dest) << ", " << reg(op.src);
           },
           [&](const MmaInstr &op) {
             out << reg(op.dest) << ", " << reg(op.lhs);

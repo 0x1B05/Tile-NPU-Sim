@@ -56,8 +56,7 @@ constexpr std::uint32_t reduce(NpuDomain domain, ReduceOp op, unsigned d, unsign
 
 constexpr std::uint32_t argmax(NpuDomain domain, unsigned index_dst, unsigned value_dst,
                                unsigned src) {
-  return npu_r(0, 5, 2 * code(domain), static_cast<unsigned>(ReduceOp::argmax), index_dst, src,
-               value_dst);
+  return npu_r(0, 5, 2 * code(domain), 0b011, index_dst, src, value_dst);
 }
 
 constexpr std::uint32_t aquant(unsigned tile, unsigned acc, unsigned scale) {
