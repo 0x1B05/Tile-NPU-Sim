@@ -16,9 +16,9 @@ void execute(const MmaInstr &op, State &state) {
   const auto lhs_tile = matrix_view(state.lt[op.lhs.index].data);
   const auto rhs_tile = matrix_view(state.rt[op.rhs.index].data);
   const auto result = matrix_view(dest.data);
-  const Shape output{op.vector ? std::uint8_t{1} : a.rows, b.rows};
+  const Shape output{op.lhs_row ? std::uint8_t{1} : a.rows, b.rows};
   for_elements(output, [&](unsigned i, unsigned j) {
-    const auto lhs_row = op.vector ? op.row : i;
+    const auto lhs_row = op.lhs_row ? *op.lhs_row : i;
     auto &out = result.at(i, j);
     std::uint32_t partial = op.accumulate ? out : 0;
     for (unsigned k = 0; k < a.cols; ++k) {

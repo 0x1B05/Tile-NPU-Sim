@@ -278,6 +278,7 @@ TEST_CASE(executor_mma_vmma_matc_and_drain) {
   check_eq(f.state.a[0].data[1], as_u32(-36.0f), "dequantized second column");
   check(!run(f, drain(acc, 0, 0, 0, 1, true)), "ADRAIN add");
   check_eq(f.state.a[0].data[1], as_u32(-72.0f), "drain leaves MatC available for reuse");
+  check_eq(run(f, vmma(1, 0, 0, 2)), ErrorFlag::cfg_usage_err, "VMMA rejects an inactive LT row");
   check(!run(f, vmma(1, 0, 0, 1)), "VMMA select row");
   check(!run(f, vmma(1, 0, 0, 0, true)), "VMMA accumulate");
   check_eq(f.state.c[1].bounds.max_row, 0u, "VMMA produces one row");

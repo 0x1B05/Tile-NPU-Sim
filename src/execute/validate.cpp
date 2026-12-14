@@ -56,8 +56,8 @@ bool valid_operands(const DecodedNpuInstr &instr, const State &state) {
           [&](const MmaInstr &op) {
             const auto a = shape(op.lhs);
             const auto b = shape(op.rhs);
-            const Shape output{op.vector ? std::uint8_t{1} : a.rows, b.rows};
-            return a.cols == b.cols && (!op.vector || op.row < a.rows) &&
+            const Shape output{op.lhs_row ? std::uint8_t{1} : a.rows, b.rows};
+            return a.cols == b.cols && (!op.lhs_row || *op.lhs_row < a.rows) &&
                    (!op.accumulate || valid_matc(state, op.dest, output));
           },
           [&](const DrainInstr &op) {

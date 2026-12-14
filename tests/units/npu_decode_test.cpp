@@ -109,6 +109,8 @@ TEST_CASE(isa_v1_operand_fields_follow_each_format) {
           "expected NPU data instruction");
     return std::get<DecodedNpuInstr>(*decoded);
   };
+  const auto row0 = std::get<MmaInstr>(data(0x00803106)); // vmma.nt.zero c1, lt2[0], rt3
+  check(row0.lhs_row == 0 && !row0.accumulate, "VMMA row zero is not a full MMA");
   const auto block = std::get<MemInstr>(data(mem(rt, MemOp::load_transposed, 29, 27, 1023)));
   check(block.reg == NpuRegister{rt, 29} && block.base == 27 && block.offset == 1023 * 32,
         "M uimm10 spans the R aux and B slots");

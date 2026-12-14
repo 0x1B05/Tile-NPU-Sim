@@ -135,10 +135,13 @@ std::optional<DecodedInstr> decode_insert_lane(std::uint32_t word) {
 
 std::optional<DecodedInstr> decode_mma(std::uint32_t word) {
   const auto f = encoding::NpuR::from(word);
-  const bool accumulate = (f.funct3 & 1) != 0;
-  const bool vector = (f.funct3 & 2) != 0;
-  return DecodedNpuInstr{
-      MmaInstr{{matc, f.dst}, {lt, f.src1}, {rt, f.src2}, accumulate, vector, f.aux5}};
+  return DecodedNpuInstr{MmaInstr{
+      .dest = {matc, f.dst},
+      .lhs = {lt, f.src1},
+      .rhs = {rt, f.src2},
+      .accumulate = (f.funct3 & 1) != 0,
+      .lhs_row = (f.funct3 & 0b010) ? std::optional{f.aux5} : std::nullopt,
+  }};
 }
 
 std::optional<DecodedInstr> decode_drain(std::uint32_t word) {

@@ -124,7 +124,7 @@ void trace_npu_dataflow(const DecodedNpuInstr &instr, const State &state, Mtrace
                  },
                  [&](const MmaInstr &op) {
                    auto a = shape(op.lhs);
-                   if (op.vector) a.rows = 1;
+                   if (op.lhs_row) a.rows = 1;
                    src(op.lhs, "lhs", a);
                    src(op.rhs, "rhs");
                    if (op.accumulate) src(op.dest, "accumulator");

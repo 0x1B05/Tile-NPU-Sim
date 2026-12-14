@@ -70,7 +70,7 @@ inline std::string mnemonic(const ReduceInstr &op) {
 }
 
 inline std::string mnemonic(const MmaInstr &op) {
-  return std::string(op.vector ? "vmma.nt." : "mma.nt.") + (op.accumulate ? "acc" : "zero");
+  return std::string(op.lhs_row ? "vmma.nt." : "mma.nt.") + (op.accumulate ? "acc" : "zero");
 }
 
 inline std::string mnemonic(const DrainInstr &op) {

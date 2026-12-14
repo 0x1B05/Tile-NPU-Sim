@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <variant>
 
 namespace tile_npu {
@@ -195,8 +196,7 @@ struct MmaInstr {
   NpuRegister lhs;
   NpuRegister rhs;
   bool accumulate;
-  bool vector;
-  std::uint8_t row;
+  std::optional<std::uint8_t> lhs_row;
 };
 
 struct DrainInstr {

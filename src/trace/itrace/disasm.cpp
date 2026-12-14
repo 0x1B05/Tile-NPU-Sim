@@ -213,7 +213,7 @@ std::string npu_instr(const DecodedNpuInstr &instr) {
           },
           [&](const MmaInstr &op) {
             out << reg(op.dest) << ", " << reg(op.lhs);
-            if (op.vector) out << '[' << unsigned(op.row) << ']';
+            if (op.lhs_row) out << '[' << unsigned(*op.lhs_row) << ']';
             out << ", " << reg(op.rhs);
           },
           [&](const DrainInstr &op) {
