@@ -26,15 +26,18 @@ class MatvecResult:
 
 
 def matvec_ref(w_f32, x):
-    q, s = quantize_rows(w_f32)
-    # activation quantization in f32, mirroring the guest kernel:
-    # xs = absmax * fl32(1/127), q = RNE(x / xs) saturated to [-127, 127]
-    absmax = np.abs(x).max().astype(np.float32)
+    q, weight_scale = quantize_rows(w_f32)
+    x = np.asarray(x, dtype=np.float32)
+    absmax = np.abs(x).max()
     inv127 = np.array([0x3C010204], dtype=np.uint32).view(np.float32)[0]
-    xs = absmax * inv127
-    xq = np.rint((x / xs).astype(np.float32)).clip(-127, 127).astype(np.int64)
+    act_scale = absmax * inv127
+    with np.errstate(divide="ignore", invalid="ignore"):
+        scaled = x / act_scale
+    # AQUANT maps NaN (including 0/0) to zero and saturates infinities.
+    xq = np.rint(np.where(np.isnan(scaled), 0, scaled)).clip(-127, 127).astype(np.int64)
     acc = q.astype(np.int64) @ xq
-    value = acc.astype(np.float32) * s * xs
+    # DRAIN rounds the row and column products separately, in that order.
+    value = acc.astype(np.float32) * act_scale * weight_scale
     return MatvecResult(value, xq, acc)
 
 
