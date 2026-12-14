@@ -315,14 +315,3 @@ TEST_CASE(executor_quantize_saturates_and_rounds_to_even) {
   check_eq(f.state.a[1].data[2], as_u32(-4.0f), "signed LT and scale");
   check_eq(f.state.a[1].data[4], as_u32(-254.0f), "negative saturation round trip");
 }
-
-TEST_CASE(manually_constructed_ir_rejects_invalid_registers_before_shape_lookup) {
-  ExecutorFixture f;
-  ExecContext ctx{f.state, f.memory};
-  check_eq(exec_npu_instr(FmaInstr{{acc, 16}, {acc, 0}, {acc, 0}, {acc, 0}}, ctx).error,
-           ErrorFlag::illegal_inst, "Acc index outside bank");
-  check_eq(exec_npu_instr(MemInstr{MemOp::store, {rt, 0}}, ctx).error, ErrorFlag::illegal_inst,
-           "RT has no store form");
-  check_eq(exec_npu_instr(ReduceInstr{ReduceOp::argmax, {vec, 1}, {acc, 0}, {vec, 1}}, ctx).error,
-           ErrorFlag::illegal_inst, "distinct argmax destinations");
-}

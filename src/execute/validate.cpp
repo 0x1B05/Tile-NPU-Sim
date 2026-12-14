@@ -1,7 +1,6 @@
 #include "execute.h"
 #include "operand.h"
 #include "utils/common.h"
-#include <algorithm>
 
 namespace tile_npu {
 namespace {
@@ -14,97 +13,6 @@ bool valid_matc(const State &state, NpuRegister reg, Shape shape) {
 }
 
 } // namespace
-
-bool valid_structure(const DecodedNpuInstr &instr) {
-  const auto reg = [](NpuRegister r, NpuDomain domain) {
-    return r.domain == domain && r.index < register_count(domain);
-  };
-  const auto fp = [&](NpuRegister r) { return reg(r, acc) || reg(r, vec); };
-  const auto x = [](RegisterIndex i) { return i < NUM_SCALAR_REGS; };
-  return std::visit(
-      Overloaded{
-          [&](const MemInstr &op) {
-            auto d = op.reg.domain;
-            if (d > vec || !reg(op.reg, d) || !x(op.base)) return false;
-            if (op.op == MemOp::gather)
-              return (d == lt || d == vec) && op.offset == 0 && op.gather_index < NUM_VEC;
-            const auto scale = default_stride(d);
-            if (op.gather_index || op.offset % scale || op.offset / scale > 1023) return false;
-            switch (op.op) {
-            case MemOp::load: return true;
-            case MemOp::store: return d != rt;
-            case MemOp::load_transposed: return d == lt || d == rt;
-            case MemOp::store_transposed: return d == lt;
-            default: return false;
-            }
-          },
-          [&](const FillInstr &op) {
-            return fp(op.dest) && (!std::holds_alternative<ScalarRegister>(op.source) ||
-                                   x(std::get<ScalarRegister>(op.source).index));
-          },
-          [&](const CopyInstr &op) { return fp(op.dest) && reg(op.src, op.dest.domain); },
-          [&](const RowLaneInstr &op) {
-            if (const auto *i = std::get_if<ScalarRegister>(&op.index);
-                i ? !x(i->index) : std::get<std::uint8_t>(op.index) >= 32)
-              return false;
-            if (op.op == RowLaneOp::insert_lane) {
-              const auto *s = std::get_if<ScalarRegister>(&op.src);
-              return s && x(s->index) && reg(op.dest, vec);
-            }
-            const auto *src = std::get_if<NpuRegister>(&op.src);
-            if (!src) return false;
-            switch (op.op) {
-            case RowLaneOp::insert_row: return reg(op.dest, acc) && reg(*src, vec);
-            case RowLaneOp::extract_row: return reg(op.dest, vec) && reg(*src, acc);
-            case RowLaneOp::broadcast_lane: return reg(op.dest, vec) && reg(*src, vec);
-            default: return false;
-            }
-          },
-          [&](const EbinInstr &op) {
-            return op.op <= BinaryOp::max && fp(op.dest) && reg(op.lhs, op.dest.domain) &&
-                   (std::holds_alternative<ScalarRegister>(op.rhs)
-                        ? x(std::get<ScalarRegister>(op.rhs).index)
-                        : reg(std::get<NpuRegister>(op.rhs), op.dest.domain));
-          },
-          [&](const BcastInstr &op) {
-            return op.op <= BinaryOp::mul && reg(op.dest, acc) && reg(op.matrix, acc) &&
-                   reg(op.vector, vec);
-          },
-          [&](const EunInstr &op) {
-            return op.op <= UnaryOp::rsqrt && fp(op.dest) && reg(op.src, op.dest.domain);
-          },
-          [&](const FmaInstr &op) {
-            const auto d = op.dest.domain;
-            return fp(op.dest) && reg(op.lhs, d) && reg(op.rhs, d) && reg(op.addend, d);
-          },
-          [&](const MaskInstr &op) {
-            return fp(op.dest) &&
-                   (op.op == MaskOp::tail || (op.op == MaskOp::tril && op.dest.domain == acc)) &&
-                   reg(op.src, op.dest.domain) && x(op.bounds) &&
-                   std::ranges::find(MASK_FILLS, op.fill) != MASK_FILLS.end();
-          },
-          [&](const ReduceInstr &op) {
-            return fp(op.src) && reg(op.dest, vec) &&
-                   op.op <= (op.src.domain == vec ? ReduceOp::argmax : ReduceOp::absmax) &&
-                   reg(op.value_dest, vec) &&
-                   (op.op == ReduceOp::argmax ? op.dest != op.value_dest
-                                              : op.value_dest.index == 0);
-          },
-          [&](const MmaInstr &op) {
-            return reg(op.dest, matc) && reg(op.lhs, lt) && reg(op.rhs, rt) &&
-                   (op.vector ? op.row < MATRIX_EXTENT : op.row == 0);
-          },
-          [&](const DrainInstr &op) {
-            return fp(op.dest) && reg(op.src, matc) && reg(op.row_scale, vec) &&
-                   reg(op.col_scale, vec);
-          },
-          [&](const QuantInstr &op) {
-            return ((reg(op.dest, lt) && reg(op.src, acc)) ||
-                    (reg(op.dest, acc) && reg(op.src, lt))) &&
-                   reg(op.scale, vec);
-          }},
-      instr);
-}
 
 bool valid_operands(const DecodedNpuInstr &instr, const State &state) {
   const auto shape = [&](NpuRegister reg) { return bound_shape(state, reg); };
@@ -126,8 +34,8 @@ bool valid_operands(const DecodedNpuInstr &instr, const State &state) {
           },
           [&](const EbinInstr &op) {
             const auto d = shape(op.dest);
-            return d == shape(op.lhs) && (!std::holds_alternative<NpuRegister>(op.rhs) ||
-                                          d == shape(std::get<NpuRegister>(op.rhs)));
+            const auto *rhs = std::get_if<NpuRegister>(&op.rhs);
+            return d == shape(op.lhs) && (!rhs || d == shape(*rhs));
           },
           [&](const BcastInstr &op) {
             const auto d = shape(op.dest);

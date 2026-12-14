@@ -2,13 +2,16 @@
 
 #include "tile_npu/decode.h"
 #include "tile_npu/platform/address_space.h"
-#include "tile_npu/simulator.h"
 #include "tile_npu/state.h"
 
 #include <cstdint>
 #include <optional>
 
 namespace tile_npu {
+
+#ifdef CONFIG_MTRACE
+class MtraceRecorder;
+#endif
 
 struct ExecuteResult {
   std::optional<ErrorFlag> error = std::nullopt;
@@ -49,7 +52,6 @@ void execute(const QuantInstr &op, State &state);
 
 ExecuteResult exec_scalar_instr(const ScalarInstr &instr, ExecContext &ctx);
 ExecuteResult exec_npu_instr(const DecodedNpuInstr &instr, ExecContext &ctx);
-bool valid_structure(const DecodedNpuInstr &instr);
 bool valid_operands(const DecodedNpuInstr &instr, const State &state);
 ExecuteResult execute_memory(const MemInstr &op, ExecContext &ctx);
 } // namespace tile_npu

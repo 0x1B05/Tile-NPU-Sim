@@ -19,7 +19,6 @@ ExecuteResult exec_scalar_instr(const ScalarInstr &instr, ExecContext &ctx) {
 }
 
 ExecuteResult exec_npu_instr(const DecodedNpuInstr &instr, ExecContext &ctx) {
-  if (!valid_structure(instr)) return {.error = ErrorFlag::illegal_inst};
   if (const auto *op = std::get_if<MemInstr>(&instr)) return execute_memory(*op, ctx);
   if (!valid_operands(instr, ctx.state)) return {.error = ErrorFlag::cfg_usage_err};
 

@@ -66,7 +66,7 @@ xmake project -k compile_commands        # 为 clangd 生成 compile_commands.js
 - 指令定长 32 bit，小端取指。`q = 11` 使用标量译码，其余三个象限依次描述逐元素/归约、访存/搬运、矩阵/配置/SYS。
 - LT、RT 各 32 个 i8 矩阵，Acc 有 16 个 f32 矩阵，Vec 有 32 个 32-bit 向量，MatC 有 4 个带 valid 和二维有效边界的 i32 累加器。矩阵的物理行宽恒为 32。访存、填充与搬运保留元素位模式，算术的元素解释由指令决定。
 - `bound_shape` 将绑定 MC/VC 的最大下标转换为从 1 至 32 的实际长度。`bound_stride` 对 md0 按域返回 LT/RT 32、Acc 128、Vec 4 字节；md1..7 接受零步长。合法编码写零号槽直接退休；写其他槽的 setx 按完整 64 位参数校验。
-- `decode` 遇保留编码、越界编号或 argmax 双目的同号返回空。`exec_npu_instr` 在查绑定前检查手工构造 IR 的结构，再检查形状、MatC 边界与索引。
+- `decode` 遇保留编码、越界编号或 argmax 双目的同号返回空。执行器仅接收译码成功的 IR，负责检查形状、MatC 边界、配置值与动态索引。
 - 访存的基址来自标量 GPR；整块偏移按域倍增，gather 索引按 u32 解释。访存先检查 gather 长度，再检查基址/步长对齐，最后检查地址空间。store 在首次写之前预检全部地址，load 暂存有效区域并统一提交。索引与目的是同一 Vec 时仍使用操作前的索引。
 - `AddressSpace::contains` 接受的范围必须支持整段 read/write；失败时保持缓冲区与地址空间。SystemBus 优先按注册顺序匹配设备窗口，其余访问路由到主存。设备窗口之间不得重叠。
 - `-ffp-contract=off` 保留普通乘加的独立舍入；显式 FMA 使用 `std::fma`。`FpEnvGuard` 在 NPU 算术期间设置默认浮点环境并恢复宿主环境。归约树按相邻两两配对，奇数节点直通。argmax 忽略单侧 NaN，数值平局取较小索引，全 NaN 取第一个 lane 的原始位模式。
@@ -79,7 +79,7 @@ xmake project -k compile_commands        # 为 clangd 生成 compile_commands.js
 
 1. 对照手册与 Rivet 确认格式、保留位、寄存器域、索引来源和动态错误优先级。
 2. 在译码表中用 pattern 写明固定字段、保留位和寄存器编号位宽；handler 提取操作数、检查跨字段约束并构造 IR。译码表在编译期检查模式互不重叠。
-3. 更新 IR 结构校验，在所属执行器实现指令语义和动态校验，同步反汇编、MTRACE 数据路径和 guest 编码宏。
+3. 更新 IR，在所属执行器实现指令语义和动态校验，同步反汇编、MTRACE 数据路径和 guest 编码宏。
 4. 对正常编码、保留位、边界索引、别名、故障状态和不应发生的部分写入添加断言。
 
 测试放置与运行约定：
