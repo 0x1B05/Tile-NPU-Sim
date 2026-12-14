@@ -6,11 +6,19 @@
 
 namespace tile_npu {
 
+#ifdef CONFIG_MTRACE
+enum class MemoryRegion : std::uint8_t { ram = 0, serial = 1, mmio = 2, unknown = 3 };
+#endif
+
 // Anything the machine can address: main memory, an MMIO device, or a bus
 // composing them.
 class AddressSpace {
 public:
   virtual ~AddressSpace() = default;
+
+#ifdef CONFIG_MTRACE
+  virtual MemoryRegion region(std::uint64_t, std::size_t) const { return MemoryRegion::unknown; }
+#endif
 
   // Range probe for pre-validating multi-element accesses; a failed
   // read/write leaves both the buffer and the space unchanged. A read/write

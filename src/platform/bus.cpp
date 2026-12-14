@@ -5,6 +5,15 @@ namespace tile_npu {
 SystemBus::SystemBus(AddressSpace &main, std::initializer_list<Device> devices)
     : main_(main), devices_(devices) {}
 
+#ifdef CONFIG_MTRACE
+MemoryRegion SystemBus::region(std::uint64_t address, std::size_t size) const {
+  const auto *device = route(address, size);
+  if (!device) return main_.region(address, size);
+  const auto region = device->region(address, size);
+  return region == MemoryRegion::unknown ? MemoryRegion::mmio : region;
+}
+#endif
+
 bool SystemBus::contains(std::uint64_t address, std::size_t size) const {
   return route(address, size) != nullptr || main_.contains(address, size);
 }

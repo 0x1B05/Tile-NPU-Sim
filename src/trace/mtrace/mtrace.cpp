@@ -22,6 +22,18 @@ TraceEndpoint endpoint(NpuRegister reg, Shape shape, std::string_view part) {
           .part = part};
 }
 
+TraceRegion transfer_region(const AddressSpace &memory, std::span<const std::uint64_t> addresses,
+                            Shape shape, unsigned width) {
+  const auto region = memory.region(addresses.front(), width);
+  for (unsigned row = 0; row < shape.rows; ++row) {
+    for (unsigned col = row == 0 ? 1 : 0; col < shape.cols; ++col) {
+      if (memory.region(addresses[row * MATRIX_EXTENT + col], width) != region)
+        return TraceRegion::unknown;
+    }
+  }
+  return region;
+}
+
 TraceEndpoint memory_endpoint(const TraceEndpoint &reg) {
   return {.kind = TraceEndpointKind::memory, .bytes = reg.bytes, .elem = reg.elem};
 }
@@ -39,6 +51,7 @@ void trace_memory(const MemInstr &op, const ExecContext &ctx, Shape shape,
   event.dst[event.dst_count++] = op.is_store() ? mem : reg;
   event.mem = {.kind = op.reg.domain == NpuDomain::vec ? TraceMemoryKind::linear
                                                        : TraceMemoryKind::block,
+               .region = transfer_region(ctx.memory, addresses, shape, reg.elem),
                .addr = addresses.front(),
                .count = shape.cols,
                .stride = stride,
@@ -68,6 +81,7 @@ void trace_memory(const GatherInstr &op, const ExecContext &ctx, Shape shape,
     event.src[event.src_count++] = index;
     event.dst[event.dst_count++] = reg;
     event.mem = {.kind = TraceMemoryKind::linear,
+                 .region = transfer_region(ctx.memory, group, chunk, reg.elem),
                  .addr = group.front(),
                  .count = chunk.cols,
                  .stride = reg.elem,

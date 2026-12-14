@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tile_npu/platform/address_space.h"
 #include "tile_npu/state.h"
 #include "trace/window.h"
 
@@ -20,7 +21,7 @@ enum class TraceMemoryKind : std::uint8_t { none, linear, block };
 
 enum class TraceDescriptorKind : std::uint8_t { none, md };
 
-enum class TraceRegion : std::uint8_t { ram, serial, mmio, unknown };
+using TraceRegion = MemoryRegion;
 
 struct TraceEndpoint {
   TraceEndpointKind kind = TraceEndpointKind::immediate;
@@ -34,7 +35,7 @@ struct TraceEndpoint {
 
 struct TraceMemory {
   TraceMemoryKind kind = TraceMemoryKind::none;
-  TraceRegion region = TraceRegion::ram;
+  TraceRegion region = TraceRegion::unknown;
   std::uint64_t addr = 0;
   std::uint32_t count = 0;
   std::uint32_t stride = 0;

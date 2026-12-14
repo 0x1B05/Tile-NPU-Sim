@@ -1,6 +1,12 @@
 #ifdef CONFIG_MTRACE
+#include "tile_npu/platform/bus.h"
+#include "tile_npu/platform/serial.h"
 #include "units/execute_helpers.h"
 #include "units/npu.h"
+
+#include <sstream>
+#include <vector>
+
 using namespace tile_npu;
 using namespace tile_npu::test;
 
@@ -26,6 +32,37 @@ TEST_CASE(mtrace_gather_alias_uses_original_addresses) {
   check_eq(events[1].mem.desc_index, 2u, "bound MD id");
   check_eq(events[1].src[1].kind, TraceEndpointKind::vec, "index vector read");
   check_eq(s.v[0].data[1], 30u, "aliased destination");
+}
+
+TEST_CASE(mtrace_routes_each_transfer_through_the_bus) {
+  constexpr auto base = SerialConsole::BASE;
+  Ram ram(base, 128);
+  std::ostringstream output;
+  SerialConsole serial(output);
+  SystemBus bus(ram, {{&serial, base, SerialConsole::SIZE}});
+  Simulator sim(bus);
+  std::vector<TraceRegion> regions;
+  sim.set_mtrace_callback([&](const TraceEvent &e) { regions.push_back(e.mem.region); });
+  sim.reset(base + 64);
+  auto &s = sim.state();
+  s.scalar.write_x(1, base);
+  s.lt[0].binding.cfg_id = 1;
+  s.mc[1] = {0, 0};
+  s.lt[0].data[0] = 'X';
+  write_word(ram, base + 64, mem(NpuDomain::lt, MemOp::store, 0, 1));
+  write_word(ram, base + 68, mem(NpuDomain::lt, MemOp::load, 0, 1));
+  write_word(ram, base + 72, gather(NpuDomain::vec, 0, 1, 1));
+  check_eq(sim.step().status, StepStatus::retired, "serial store");
+  check(output.str() == "X", "serial route takes priority over RAM");
+  s.mc[1] = {1, 0};
+  check_eq(sim.step().status, StepStatus::retired, "strided block crosses regions");
+  s.v[0].binding.cfg_id = 1;
+  s.vc[1] = {1};
+  s.v[1].data = {2, 0};
+  check_eq(sim.step().status, StepStatus::retired, "gather spans RAM and serial");
+  check(regions == std::vector{TraceRegion::serial, TraceRegion::unknown, TraceRegion::ram,
+                               TraceRegion::serial},
+        "block and per-lane regions");
 }
 
 TEST_CASE(mtrace_matc_accumulate_and_drain_add) {

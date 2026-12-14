@@ -24,6 +24,10 @@ public:
 
   SystemBus(AddressSpace &main, std::initializer_list<Device> devices);
 
+#ifdef CONFIG_MTRACE
+  MemoryRegion region(std::uint64_t address, std::size_t size) const override;
+#endif
+
   bool contains(std::uint64_t address, std::size_t size) const override;
   bool read(std::uint64_t address, std::span<std::byte> bytes) const override;
   bool write(std::uint64_t address, std::span<const std::byte> bytes) override;
