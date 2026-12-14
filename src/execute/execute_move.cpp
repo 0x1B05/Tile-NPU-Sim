@@ -6,21 +6,22 @@
 namespace tile_npu {
 void execute(const RowLaneInstr &op, State &state) {
   const auto d = bound_shape(state, op.dest);
-  const auto index = static_cast<unsigned>(lane_index(op.index, state.scalar));
+  const auto index = static_cast<unsigned>(resolve_index(op.index, state.scalar));
   switch (op.op) {
   case RowLaneOp::insert_row:
     for (unsigned j = 0; j < d.cols; ++j)
-      word(state, op.dest, index, j) = word(state, std::get<NpuRegister>(op.src), 0, j);
+      acc_vec_at(state, op.dest, index, j) = acc_vec_at(state, std::get<NpuRegister>(op.src), 0, j);
     break;
   case RowLaneOp::extract_row:
     for (unsigned j = 0; j < d.cols; ++j)
-      word(state, op.dest, 0, j) = word(state, std::get<NpuRegister>(op.src), index, j);
+      acc_vec_at(state, op.dest, 0, j) = acc_vec_at(state, std::get<NpuRegister>(op.src), index, j);
     break;
   case RowLaneOp::insert_lane:
-    word(state, op.dest, 0, index) = state.scalar.read_x(std::get<ScalarRegister>(op.src).index);
+    acc_vec_at(state, op.dest, 0, index) =
+        state.scalar.read_x(std::get<ScalarRegister>(op.src).index);
     break;
   case RowLaneOp::broadcast_lane: {
-    const auto value = word(state, std::get<NpuRegister>(op.src), 0, index);
+    const auto value = acc_vec_at(state, std::get<NpuRegister>(op.src), 0, index);
     std::fill_n(state.v[op.dest.index].data.begin(), d.cols, value);
     break;
   }
@@ -38,7 +39,8 @@ void execute(const FillInstr &op, State &state) {
 }
 
 void execute(const CopyInstr &op, State &state) {
-  write_elements(state, op.dest, [&](unsigned i, unsigned j) { return word(state, op.src, i, j); });
+  write_elements(state, op.dest,
+                 [&](unsigned i, unsigned j) { return acc_vec_at(state, op.src, i, j); });
 }
 
 } // namespace tile_npu

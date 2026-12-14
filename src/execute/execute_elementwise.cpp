@@ -14,30 +14,30 @@ void execute(const EbinInstr &op, State &state) {
         std::visit(Overloaded{[&](ScalarRegister x) {
                                 return static_cast<std::uint32_t>(state.scalar.read_x(x.index));
                               },
-                              [&](NpuRegister r) { return word(state, r, i, j); }},
+                              [&](NpuRegister r) { return acc_vec_at(state, r, i, j); }},
                    op.rhs);
-    return fp_ops::binary(op.op, word(state, op.lhs, i, j), b);
+    return fp_ops::binary(op.op, acc_vec_at(state, op.lhs, i, j), b);
   });
 }
 
 void execute(const BcastInstr &op, State &state) {
   write_elements(state, op.dest, [&](unsigned i, unsigned j) {
-    return fp_ops::binary(op.op, word(state, op.matrix, i, j),
-                          word(state, op.vector, 0, op.by_col ? j : i));
+    return fp_ops::binary(op.op, acc_vec_at(state, op.matrix, i, j),
+                          acc_vec_at(state, op.vector, 0, op.by_col ? j : i));
   });
 }
 
 void execute(const EunInstr &op, State &state) {
   write_elements(state, op.dest, [&](unsigned i, unsigned j) {
-    return fp_ops::unary(op.op, word(state, op.src, i, j));
+    return fp_ops::unary(op.op, acc_vec_at(state, op.src, i, j));
   });
 }
 
 void execute(const FmaInstr &op, State &state) {
   write_elements(state, op.dest, [&](unsigned i, unsigned j) {
-    return fp_ops::fp_bits(std::fma(as_f32(word(state, op.lhs, i, j)),
-                                    as_f32(word(state, op.rhs, i, j)),
-                                    as_f32(word(state, op.addend, i, j))));
+    return fp_ops::fp_bits(std::fma(as_f32(acc_vec_at(state, op.lhs, i, j)),
+                                    as_f32(acc_vec_at(state, op.rhs, i, j)),
+                                    as_f32(acc_vec_at(state, op.addend, i, j))));
   });
 }
 
@@ -51,7 +51,7 @@ void execute(const MaskInstr &op, State &state) {
       keep = j < bounds;
     else
       keep = i < static_cast<std::uint32_t>(bounds) && j < (bounds >> 32);
-    return keep ? word(state, op.src, i, j) : op.fill;
+    return keep ? acc_vec_at(state, op.src, i, j) : op.fill;
   });
 }
 

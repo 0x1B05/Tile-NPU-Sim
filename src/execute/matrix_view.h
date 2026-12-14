@@ -1,8 +1,8 @@
 #pragma once
 
-#include "tile_npu/state.h"
+#include "tile_npu/constants.h"
 
-#include <array>
+#include <cstddef>
 #include <span>
 
 namespace tile_npu {

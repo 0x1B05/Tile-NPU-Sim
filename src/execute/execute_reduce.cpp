@@ -39,7 +39,7 @@ struct Reduction {
 Reduction reduce_row(const ReduceInstr &op, const State &state, unsigned row, unsigned cols) {
   std::array<Reduction, VECTOR_LANES> values;
   for (unsigned j = 0; j < cols; ++j) {
-    auto bits = word(state, op.src, row, j);
+    auto bits = acc_vec_at(state, op.src, row, j);
     if (op.op == ReduceOp::sum && std::isnan(as_f32(bits))) bits = fp_ops::CANONICAL_NAN;
     if (op.op == ReduceOp::sumsq) bits = fp_ops::binary(BinaryOp::mul, bits, bits);
     if (op.op == ReduceOp::absmax)

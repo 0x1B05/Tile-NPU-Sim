@@ -21,7 +21,7 @@ bool valid_operands(const DecodedNpuInstr &instr, const State &state) {
           [&](const CopyInstr &op) { return shape(op.dest) == shape(op.src); },
           [&](const RowLaneInstr &op) {
             const auto d = shape(op.dest);
-            const auto idx = lane_index(op.index, state.scalar);
+            const auto idx = resolve_index(op.index, state.scalar);
             if (op.op == RowLaneOp::insert_lane) return idx < d.cols;
             const auto s = shape(std::get<NpuRegister>(op.src));
             switch (op.op) {

@@ -41,7 +41,7 @@ void execute(const DrainInstr &op, State &state) {
   const auto src = matrix_view(state.c[op.src.index].data);
   for_elements(dest, [&](unsigned i, unsigned j) {
     const auto value = static_cast<float>(std::bit_cast<std::int32_t>(src.at(i, j)));
-    auto &out = word(state, op.dest, i, j);
+    auto &out = acc_vec_at(state, op.dest, i, j);
     const float scaled_row = value * as_f32(row[i]);
     const float scaled = scaled_row * as_f32(col[j]);
     out = fp_ops::fp_bits(op.add ? as_f32(out) + scaled : scaled);
