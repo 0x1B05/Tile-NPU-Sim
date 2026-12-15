@@ -1,14 +1,14 @@
 #pragma once
 
-#include "tile_npu/decode.h"
-#ifdef CONFIG_ITRACE
-#include "trace/window.h"
-#endif
+#include "common/step.h"
+#include "decode/decode.h"
+#include "platform/address_space.h"
 #ifdef CONFIG_MTRACE
 #include "trace/mtrace/events.h"
 #endif
-#include "tile_npu/platform/address_space.h"
-#include "tile_npu/step.h"
+#ifdef CONFIG_ITRACE
+#include "trace/window.h"
+#endif
 
 #include <cstdint>
 #include <functional>

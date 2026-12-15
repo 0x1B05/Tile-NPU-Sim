@@ -1,6 +1,6 @@
-#include "execute.h"
+#include "execute/execute.h"
 
-#include "arithmetic/fp.h"
+#include "execute/arithmetic/fp.h"
 #include "utils/common.h"
 
 namespace tile_npu {

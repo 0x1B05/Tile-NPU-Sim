@@ -1,7 +1,7 @@
-#include "decode_rv64im.h"
+#include "decode/decode_rv64im.h"
 
-#include "encoding.h"
-#include "pattern.h"
+#include "decode/encoding.h"
+#include "decode/pattern.h"
 
 #include <cstdint>
 

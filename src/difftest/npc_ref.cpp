@@ -1,9 +1,9 @@
-#include "tile_npu/difftest_abi.h"
+#include "difftest/difftest_abi.h"
 
-#include "tile_npu/platform/bus.h"
-#include "tile_npu/platform/ram.h"
-#include "tile_npu/platform/serial.h"
-#include "tile_npu/simulator.h"
+#include "platform/bus.h"
+#include "platform/ram.h"
+#include "platform/serial.h"
+#include "simulator.h"
 
 #include <algorithm>
 #include <cstddef>

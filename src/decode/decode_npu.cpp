@@ -1,7 +1,7 @@
-#include "decode_npu.h"
+#include "decode/decode_npu.h"
 
-#include "encoding.h"
-#include "pattern.h"
+#include "decode/encoding.h"
+#include "decode/pattern.h"
 
 namespace tile_npu {
 namespace {

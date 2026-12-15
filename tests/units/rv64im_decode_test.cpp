@@ -1,4 +1,4 @@
-#include "tile_npu/decode.h"
+#include "decode/decode.h"
 
 #include <array>
 #include <cstddef>

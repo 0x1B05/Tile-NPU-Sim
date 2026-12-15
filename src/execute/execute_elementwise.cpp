@@ -1,7 +1,7 @@
-#include "execute.h"
+#include "execute/execute.h"
 
-#include "arithmetic/fp.h"
-#include "operand.h"
+#include "execute/arithmetic/fp.h"
+#include "execute/operand.h"
 #include "utils/common.h"
 
 #include <bit>

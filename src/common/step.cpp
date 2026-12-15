@@ -1,4 +1,5 @@
-#include "tile_npu/step.h"
+#include "common/step.h"
+
 #include "utils/common.h"
 
 namespace tile_npu {

@@ -1,4 +1,6 @@
-#include "tile_npu/simulator.h"
+#include "monitor/monitor.h"
+#include "simulator.h"
+#include "units/execute_helpers.h"
 
 #include <array>
 #include <cstddef>
@@ -6,9 +8,6 @@
 #include <optional>
 #include <string>
 #include <utility>
-
-#include "monitor/monitor.h"
-#include "units/execute_helpers.h"
 
 using namespace tile_npu::test;
 

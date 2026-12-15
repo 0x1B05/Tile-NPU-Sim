@@ -1,6 +1,6 @@
-#include "itrace_writer.h"
+#include "trace/itrace/itrace_writer.h"
 
-#include "disasm.h"
+#include "trace/itrace/disasm.h"
 #include "utils/format.h"
 
 static_assert(TRACE_FLUSH_RECORDS > 0, "TRACE_FLUSH_RECORDS must be positive");

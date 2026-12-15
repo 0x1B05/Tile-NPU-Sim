@@ -1,10 +1,10 @@
+#include "execute/execute.h"
+
 #include "config.h"
-#include "execute.h"
+#include "execute/matrix_view.h"
 #ifdef CONFIG_MTRACE
 #include "trace/mtrace/mtrace.h"
 #endif
-
-#include "matrix_view.h"
 #include "utils/common.h"
 #include "utils/endian.h"
 

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "tile_npu/decode.h"
-#include "tile_npu/state.h"
+#include "common/state.h"
+#include "decode/decode.h"
 
 #include <optional>
 

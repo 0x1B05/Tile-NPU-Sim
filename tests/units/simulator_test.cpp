@@ -1,4 +1,4 @@
-#include "tile_npu/simulator.h"
+#include "simulator.h"
 
 #include <array>
 #include <cstddef>

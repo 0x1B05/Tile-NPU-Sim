@@ -3,12 +3,10 @@
 // Host-side execute fixtures: the single-instruction load convention and
 // config writers. Pure registration/assertion machinery lives in
 // tests/include/framework.h.
+#include "common/state.h"
 #include "framework.h"
-
-#include "tile_npu/platform/ram.h"
-#include "tile_npu/simulator.h"
-#include "tile_npu/state.h"
-
+#include "platform/ram.h"
+#include "simulator.h"
 #include "utils/bits.h"
 #include "utils/endian.h"
 

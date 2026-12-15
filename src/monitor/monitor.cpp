@@ -1,19 +1,18 @@
-#include "monitor.h"
+#include "monitor/monitor.h"
 
+#include "monitor/parse.h"
+#ifdef CONFIG_SDB
+#include "monitor/sdb.h"
+#endif
+#include "platform/bus.h"
+#include "platform/ram.h"
+#include "platform/serial.h"
 #ifdef CONFIG_ITRACE
 #include "trace/itrace/itrace_writer.h"
 #endif
 #ifdef CONFIG_MTRACE
 #include "trace/mtrace/mtrace_writer.h"
 #endif
-#include "parse.h"
-#ifdef CONFIG_SDB
-#include "sdb.h"
-#endif
-
-#include "tile_npu/platform/bus.h"
-#include "tile_npu/platform/ram.h"
-#include "tile_npu/platform/serial.h"
 
 #include <cstddef>
 #include <cstdint>

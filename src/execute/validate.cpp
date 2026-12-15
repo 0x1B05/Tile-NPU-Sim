@@ -1,5 +1,6 @@
-#include "execute.h"
-#include "operand.h"
+#include "execute/execute.h"
+
+#include "execute/operand.h"
 #include "utils/common.h"
 
 namespace tile_npu {

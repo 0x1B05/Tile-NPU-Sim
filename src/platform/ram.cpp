@@ -1,4 +1,4 @@
-#include "tile_npu/platform/ram.h"
+#include "platform/ram.h"
 
 #include <algorithm>
 

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "tile_npu/platform/address_space.h"
-#include "tile_npu/state.h"
+#include "common/state.h"
+#include "platform/address_space.h"
 #include "trace/window.h"
 
 #include <array>

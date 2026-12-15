@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tile_npu/instruction.h"
+#include "common/instruction.h"
 #include "utils/common.h"
 #include <array>
 #include <string>

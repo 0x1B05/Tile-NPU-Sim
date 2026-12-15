@@ -1,8 +1,8 @@
 #include "framework.h"
 
-#include "tile_npu/platform/bus.h"
-#include "tile_npu/platform/ram.h"
-#include "tile_npu/platform/serial.h"
+#include "platform/bus.h"
+#include "platform/ram.h"
+#include "platform/serial.h"
 
 #include <cstddef>
 #include <span>

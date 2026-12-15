@@ -1,4 +1,4 @@
-#include "disasm.h"
+#include "trace/itrace/disasm.h"
 
 #include "trace/names.h"
 #include "utils/common.h"

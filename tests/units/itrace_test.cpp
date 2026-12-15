@@ -1,13 +1,12 @@
 #ifdef CONFIG_ITRACE
 
-#include "tile_npu/simulator.h"
-
-#include <cstdint>
-#include <vector>
-
+#include "simulator.h"
 #include "trace/itrace/disasm.h"
 #include "units/execute_helpers.h"
 #include "units/npu.h"
+
+#include <cstdint>
+#include <vector>
 
 using namespace tile_npu::test;
 

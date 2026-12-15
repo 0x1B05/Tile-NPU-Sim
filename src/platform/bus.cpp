@@ -1,4 +1,4 @@
-#include "tile_npu/platform/bus.h"
+#include "platform/bus.h"
 
 namespace tile_npu {
 

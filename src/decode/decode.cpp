@@ -1,6 +1,8 @@
-#include "decode_npu.h"
-#include "decode_rv64im.h"
-#include "encoding.h"
+#include "decode/decode.h"
+
+#include "decode/decode_npu.h"
+#include "decode/decode_rv64im.h"
+#include "decode/encoding.h"
 
 #include <cstdint>
 

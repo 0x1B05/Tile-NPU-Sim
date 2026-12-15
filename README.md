@@ -69,7 +69,7 @@ where `gpr` points to 32 `uint64_t` registers and `pc` points to one `uint64_t`.
 The other scalar entry points are `difftest_init(port)`, `difftest_memcpy(addr, buf, size, to_ref)`, and `difftest_exec(count)`. This matches the retirement interface in Tile-NPU-Core at `e51d27f`. The reference executes NPU configuration and bindings from the instruction stream.
 
 The same library exposes the versioned `difftest_npu_*` C ABI in
-`include/tile_npu/difftest_abi.h`. Tile-NPU-Uarch uses it to initialize RAM and
+`src/difftest/difftest_abi.h`. Tile-NPU-Uarch uses it to initialize RAM and
 the entry PC, step to a quiescent point, and read scalar, host and NPU state.
 `difftest_npu_step` counts only retired instructions. It reports `kernel.end`
 as `DIFFTEST_DONE` and faults as `DIFFTEST_FAULT`. Serial output stays in the

@@ -1,6 +1,6 @@
 #pragma once
 #include "config.h"
-#include "matrix_view.h"
+#include "execute/matrix_view.h"
 #include "utils/common.h"
 
 namespace tile_npu {

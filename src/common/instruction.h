@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tile_npu/constants.h"
+#include "common/constants.h"
 
 #include <array>
 #include <cstddef>

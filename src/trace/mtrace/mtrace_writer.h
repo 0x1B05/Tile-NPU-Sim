@@ -1,6 +1,6 @@
 #pragma once
 
-#include "events.h"
+#include "trace/mtrace/events.h"
 
 #include <cstdint>
 #include <ostream>

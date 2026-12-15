@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tile_npu/decode.h"
+#include "decode/decode.h"
 
 #include <cstddef>
 #include <cstdint>

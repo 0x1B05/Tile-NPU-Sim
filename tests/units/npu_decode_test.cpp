@@ -1,5 +1,5 @@
+#include "decode/decode.h"
 #include "framework.h"
-#include "tile_npu/decode.h"
 #include "units/npu.h"
 
 using namespace tile_npu;

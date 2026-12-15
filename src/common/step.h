@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tile_npu/state.h"
+#include "common/state.h"
 
 #include <optional>
 #include <string_view>

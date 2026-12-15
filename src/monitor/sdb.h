@@ -1,7 +1,7 @@
 #pragma once
 
-#include "tile_npu/platform/address_space.h"
-#include "tile_npu/simulator.h"
+#include "platform/address_space.h"
+#include "simulator.h"
 
 #include <string>
 

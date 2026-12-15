@@ -1,7 +1,7 @@
-#include "tile_npu/difftest_abi.h"
+#include "difftest/difftest_abi.h"
 
+#include "common/state.h"
 #include "framework.h"
-#include "tile_npu/state.h"
 #include "units/npu.h"
 
 #include <cstdint>

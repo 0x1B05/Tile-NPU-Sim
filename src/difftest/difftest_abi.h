@@ -1,6 +1,6 @@
 #pragma once
 
-// Keep Tile-NPU-Sim/include/tile_npu/difftest_abi.h and
+// Keep Tile-NPU-Sim/src/difftest/difftest_abi.h and
 // Tile-NPU-Uarch/src/difftest/difftest_abi.hpp in sync.
 
 #include <stdbool.h>

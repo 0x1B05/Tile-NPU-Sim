@@ -1,11 +1,11 @@
-#include "tile_npu/simulator.h"
+#include "simulator.h"
 
 #include "config.h"
+#include "decode/decode.h"
 #include "execute/execute.h"
 #ifdef CONFIG_MTRACE
 #include "trace/mtrace/mtrace.h"
 #endif
-#include "tile_npu/decode.h"
 #include "utils/common.h"
 #include "utils/endian.h"
 

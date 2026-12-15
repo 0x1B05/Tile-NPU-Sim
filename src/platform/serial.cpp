@@ -1,4 +1,4 @@
-#include "tile_npu/platform/serial.h"
+#include "platform/serial.h"
 
 namespace tile_npu {
 namespace {

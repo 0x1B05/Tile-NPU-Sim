@@ -1,8 +1,8 @@
-#include "execute.h"
+#include "execute/execute.h"
 
-#include "arithmetic/fp.h"
-#include "arithmetic/quant.h"
-#include "operand.h"
+#include "execute/arithmetic/fp.h"
+#include "execute/arithmetic/quant.h"
+#include "execute/operand.h"
 
 #include <bit>
 

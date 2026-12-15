@@ -1,7 +1,9 @@
-#include "tile_npu/platform/ram.h"
-#include "tile_npu/simulator.h"
-
 #include "framework.h"
+#include "guest/guest_image.h"
+#include "platform/ram.h"
+#include "simulator.h"
+#include "utils/endian.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -11,9 +13,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-#include "guest/guest_image.h"
-#include "utils/endian.h"
 
 using namespace tile_npu::test;
 

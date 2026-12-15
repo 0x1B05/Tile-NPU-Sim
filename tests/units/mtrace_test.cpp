@@ -1,6 +1,6 @@
 #ifdef CONFIG_MTRACE
-#include "tile_npu/platform/bus.h"
-#include "tile_npu/platform/serial.h"
+#include "platform/bus.h"
+#include "platform/serial.h"
 #include "units/execute_helpers.h"
 #include "units/npu.h"
 

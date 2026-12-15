@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tile_npu/simulator.h"
+#include "simulator.h"
 #include "utils/format.h"
 
 #include <cstddef>

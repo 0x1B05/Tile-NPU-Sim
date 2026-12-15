@@ -45,21 +45,20 @@ xmake project -k compile_commands        # 为 clangd 生成 compile_commands.js
 
 | 路径 | 职责 |
 | ---- | ---- |
-| `include/tile_npu/state.h` | GPR、五个 NPU 数据域、共享配置、绑定与主机状态 |
-| `include/tile_npu/instruction.h`、`decode.h` | RV64IM / Zifencei 与 ISA v1 指令 IR；公开译码入口 |
-| `src/decode/` | 按 q 分派，使用 `RV64IM_TABLE` 和 `NPU_TABLE` 匹配编码，再由对应 handler 构造 IR |
+| `src/common/` | 架构常量、指令 IR、GPR、五个 NPU 数据域、共享配置、绑定、主机状态与单步结果 |
+| `src/decode/` | `decode.h` 提供公开译码入口，按 q 分派，使用 `RV64IM_TABLE` 和 `NPU_TABLE` 匹配编码，再由对应 handler 构造 IR |
 | `src/config.{h,cpp}` | MC/VC/MD、区间绑定的读写和有效形状、步长的解析 |
 | `src/execute/` | 标量执行、NPU IR 与动态校验、按搬运/访存/逐元素与归约/矩阵与量化分组的执行器 |
-| `src/simulator.cpp`、`src/step.cpp` | 顺序取指执行、停机锁存、步骤状态、ErrorFlag 与 HostStatus 的故障锁存 |
-| `include/tile_npu/platform/`、`src/platform/` | AddressSpace、Ram、SystemBus、SerialConsole |
-| `src/difftest/npc_ref.cpp` | Core 使用的内存/GPR 与 PC 复制、初始化与步进 C ABI |
+| `src/simulator.{h,cpp}`、`src/common/step.{h,cpp}` | 顺序取指执行、停机锁存、步骤状态、ErrorFlag 与 HostStatus 的故障锁存 |
+| `src/platform/` | AddressSpace、Ram、SystemBus、SerialConsole |
+| `src/difftest/difftest_abi.h`、`src/difftest/npc_ref.cpp` | 标量与 NPU DiffTest 参考模型的 C ABI 及实现 |
 | `src/trace/` | PC 窗口、助记符、ITRACE 反汇编和 MTRB 事件编码；二进制格式见 `mtrace/FORMAT.md` |
-| `src/main.cpp`、`src/monitor/` | CLI、镜像装载、步进、状态诊断与 SDB |
+| `src/monitor/` | CLI 入口 `src/monitor/main.cpp`、镜像装载、步进、状态诊断与 SDB |
 | `tests/units/`、`tests/guest/` | 宿主单测、独立汇编生成的裸机镜像与架构状态断言 |
 | `apps/qwen3/`、`scripts/qwen3/` | 裸机推理、模型转换与 NumPy 参考 |
 | `xmake/`、`tests/run.py` | 构建 guest/官方套件镜像与运行回归 |
 
-公开架构类型与 API 位于 `include/tile_npu/`；执行上下文、配置访问、校验和调试实现按模块置于 `src/`。
+项目头文件按模块放在 `src/` 下，统一以 `src/` 为引用根目录，如 `#include "common/state.h"`、`#include "decode/decode.h"`。实现文件先包含对应主头，其余项目头按字典序排列。测试辅助头以 `tests/include/` 为引用根目录。
 
 ## 建模与执行契约
 

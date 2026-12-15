@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tile_npu/platform/address_space.h"
+#include "platform/address_space.h"
 
 #include <cstddef>
 #include <cstdint>

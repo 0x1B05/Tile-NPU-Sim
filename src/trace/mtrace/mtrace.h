@@ -1,6 +1,6 @@
 #pragma once
 #include "config.h"
-#include "events.h"
+#include "trace/mtrace/events.h"
 #include <span>
 
 namespace tile_npu {
