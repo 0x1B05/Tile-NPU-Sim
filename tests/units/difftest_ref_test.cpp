@@ -2,12 +2,38 @@
 
 #include "common/state.h"
 #include "framework.h"
+#include "platform/serial.h"
 #include "units/npu.h"
 
 #include <cstdint>
 
 using namespace tile_npu;
 using namespace tile_npu::test;
+
+TEST_CASE(difftest_ref_shared_spm) {
+  constexpr std::uint64_t base = 0x80000000;
+  constexpr auto last = SPM_BASE + SPM_SIZE - 4;
+  check(difftest_npu_init(base, 256, base), "initialize reference");
+  std::uint32_t program[] = {
+      0x400040b7, // lui x1, 0x40004
+      0xffc0a103, // lw x2, -4(x1)
+      mark_spm(3), wait_spm(3), kernel_end(),
+  };
+  std::uint32_t word = 0x12345678;
+  check(difftest_npu_memcpy(base, program, sizeof(program), true), "load program");
+  check(difftest_npu_memcpy(last, &word, sizeof(word), true), "seed shared memory");
+  check(!difftest_npu_memcpy(last + 1, &word, sizeof(word), true), "reject crossing SPM end");
+  check(!difftest_npu_memcpy(SerialConsole::BASE, &word, 1, true), "exclude MMIO");
+  check_eq(difftest_npu_step(5).status, DIFFTEST_DONE, "wait for ticket");
+  std::uint64_t gpr[32], pc;
+  DifftestHostStatus host;
+  difftest_npu_get_scalar(gpr, &pc, &host);
+  check_eq(hex(gpr[2]), hex(word), "scalar and host share SPM");
+  check_eq(gpr[3], 1u, "ticket returned through the existing GPR ABI");
+  word = 0;
+  check(difftest_npu_memcpy(last, &word, sizeof(word), false), "read SPM");
+  check_eq(hex(word), hex(0x12345678u), "last SPM word");
+}
 
 TEST_CASE(difftest_ref_steps_snapshots_and_drains_serial) {
   constexpr std::uint64_t base = 0x4000;

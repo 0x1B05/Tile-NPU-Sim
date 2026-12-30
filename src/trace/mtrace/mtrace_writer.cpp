@@ -19,6 +19,7 @@ constexpr std::uint8_t REC_END = 4;
 constexpr std::uint8_t EVENT_COMPUTE = 1u << 0;
 constexpr std::uint8_t EVENT_HAS_MEM = 1u << 1;
 constexpr std::uint8_t EVENT_HAS_MACS = 1u << 2;
+constexpr std::uint8_t MEMORY_SPM = 1u << 7;
 
 using Buffer = std::vector<std::uint8_t>;
 
@@ -136,12 +137,15 @@ void BinaryMtraceWriter::write_endpoint(Buffer &payload, const TraceEndpoint &en
 }
 
 void BinaryMtraceWriter::write_memory(Buffer &payload, const TraceMemory &memory) {
+  // Readers that ignore bit 7 must see SPM as unknown, not RAM.
+  const bool spm = memory.region == TraceRegion::spm;
+  const auto region = spm ? TraceRegion::unknown : memory.region;
   std::uint8_t flags = static_cast<std::uint8_t>(static_cast<std::uint8_t>(memory.kind) & 0x3u);
-  flags =
-      static_cast<std::uint8_t>(flags | ((static_cast<std::uint8_t>(memory.region) & 0x3u) << 2));
+  flags = static_cast<std::uint8_t>(flags | ((static_cast<std::uint8_t>(region) & 0x3u) << 2));
   flags = static_cast<std::uint8_t>(flags |
                                     ((static_cast<std::uint8_t>(memory.desc_kind) & 0x3u) << 4));
   if (memory.col_order) flags = static_cast<std::uint8_t>(flags | 0x40u);
+  if (spm) flags |= MEMORY_SPM;
   append_u8(payload, flags);
   append_u8(payload, static_cast<std::uint8_t>(memory.desc_index & 0x1fu));
   append_svarint(payload, delta(memory.addr, prev_addr_));

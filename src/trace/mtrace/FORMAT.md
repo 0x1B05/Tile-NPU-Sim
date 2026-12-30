@@ -96,6 +96,7 @@ flags          u8
   bits 2-3     region: 0 = ram, 1 = serial, 2 = mmio, 3 = unknown
   bits 4-5     descriptor: 0 = none, 1 = shared MD
   bit  6       order: 0 = row, 1 = column
+  bit  7       shared SPM: overrides bits 2-3 when set (version 3)
 desc_index     u8       bits 0-4
 addr_delta     svarint  relative to the previous memory address
 elem           u8
@@ -109,6 +110,9 @@ block:
   cols         u8
   row_stride   svarint
 ```
+
+For shared SPM the writer sets bits 2-3 to 3 so older readers report
+`unknown` rather than `ram`. Earlier files have bit 7 clear.
 
 In versions 2 and 3, block columns advance by `elem` bytes. Version 1 encoded a signed
 column stride immediately after `row_stride`.

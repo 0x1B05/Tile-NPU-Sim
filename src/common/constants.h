@@ -20,5 +20,7 @@ inline constexpr std::size_t VECTOR_LANES = 32;
 
 inline constexpr std::uint64_t INSTR_BYTES = 4;
 inline constexpr std::uint64_t U48_MAX = 0xffffffffffff;
+inline constexpr std::uint64_t SPM_BASE = 0x40000000;
+inline constexpr std::size_t SPM_SIZE = 16 * 1024;
 
 } // namespace tile_npu

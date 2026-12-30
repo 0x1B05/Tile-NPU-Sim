@@ -58,6 +58,47 @@ xmake run sim -i path/to/program.bin
 
 The runner is always built as `sim`; the internal core library is only a dependency.
 
+## Shared memory and visibility
+
+The simulator's `SystemBus` maps a 16 KiB shared scratchpad (SPM) at
+`0x40000000..0x40003fff` in addition to RAM. The scalar and NPU units
+access the same RAM and SPM directly. Only RAM is executable. Each NPU
+transfer, including a transpose or gather, must stay within RAM or within
+SPM. Mixed transfers, MMIO and unmapped addresses fault before changing
+memory or registers.
+
+Scalar writes to SPM are visible to subsequent NPU reads. Before reading an
+NPU result or reusing its source, issue `mark.spm xD` after the transfer and
+`wait.spm xD` before the conflicting scalar access. Tickets start at 1 on
+each launch. A mark to x0 still allocates a ticket; waiting for zero is a
+no-op and waiting for a future ticket raises `CFG_USAGE_ERR`. This functional
+model finishes each transfer in its instruction step, so marks complete
+immediately. It does not model queue latency or detect missing waits.
+
+The simulator and DiffTest reference do not model a data cache. `cbo.clean`,
+`cbo.flush` and `cbo.inval` validate the byte address in `rs1` without an
+alignment requirement. Unmapped addresses and addresses outside the 48-bit
+physical address space raise `SCALAR_MEM_FAULT`. On mapped addresses these
+instructions retire without touching memory or devices.
+
+The simulator cannot detect missing cache maintenance. On hardware with a
+noncoherent scalar data cache, NPU fences and SPM tickets do not maintain
+that cache. Use the following sequences when sharing RAM:
+
+| RAM handoff | Software sequence |
+| --- | --- |
+| Scalar store → NPU load | `cbo.clean` or `cbo.flush` each modified block before the NPU load. |
+| NPU store → scalar access | Flush any dirty overlapping blocks before the store. After it, use `fence.mem` or `fence.all`, then `cbo.inval` each block. |
+| NPU load → scalar overwrite | Use `fence.mem` or `fence.all` before reusing the source. |
+
+Images and `--dump-range` can target RAM or SPM. To run the guest that
+exchanges data through both regions:
+
+```bash
+xmake build sim guest_images
+xmake run sim build/guest/spm.bin
+```
+
 ## DiffTest reference
 
 On Linux, `xmake build difftest_ref` builds `build/difftest/libtile_npu_difftest.so`
@@ -74,6 +115,8 @@ the entry PC, step to a quiescent point, and read scalar, host and NPU state.
 `difftest_npu_step` counts only retired instructions. It reports `kernel.end`
 as `DIFFTEST_DONE` and faults as `DIFFTEST_FAULT`. Serial output stays in the
 reference until the caller consumes it with `difftest_npu_take_serial`.
+`difftest_npu_memcpy` accepts RAM and SPM ranges and excludes MMIO. Tickets
+returned by `mark.spm` are visible through the ordinary scalar register snapshot.
 
 ## Guest tests
 

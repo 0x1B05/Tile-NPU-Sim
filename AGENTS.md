@@ -50,7 +50,7 @@ xmake project -k compile_commands        # 为 clangd 生成 compile_commands.js
 | `src/config.{h,cpp}` | MC/VC/MD、区间绑定的读写和有效形状、步长的解析 |
 | `src/execute/` | 标量执行、NPU IR 与动态校验、按搬运/访存/逐元素与归约/矩阵与量化分组的执行器 |
 | `src/simulator.{h,cpp}`、`src/common/step.{h,cpp}` | 顺序取指执行、停机锁存、步骤状态、ErrorFlag 与 HostStatus 的故障锁存 |
-| `src/platform/` | AddressSpace、Ram、SystemBus、SerialConsole |
+| `src/platform/` | AddressSpace、Ram、SystemBus（含共享 SPM）、SerialConsole |
 | `src/difftest/difftest_abi.h`、`src/difftest/npc_ref.cpp` | 标量与 NPU DiffTest 参考模型的 C ABI 及实现 |
 | `src/trace/` | PC 窗口、助记符、ITRACE 反汇编和 MTRB 事件编码；二进制格式见 `mtrace/FORMAT.md` |
 | `src/monitor/` | CLI 入口 `src/monitor/main.cpp`、镜像装载、步进、状态诊断与 SDB |
@@ -67,9 +67,10 @@ xmake project -k compile_commands        # 为 clangd 生成 compile_commands.js
 - `bound_shape` 将绑定 MC/VC 的最大下标转换为从 1 至 32 的实际长度。`bound_stride` 对 md0 按域返回 LT/RT 32、Acc 128、Vec 4 字节；md1..7 接受零步长。合法编码写零号槽直接退休；写其他槽的 setx 按完整 64 位参数校验。
 - `decode` 遇保留编码、越界编号或 argmax 双目的同号返回空。执行器仅接收译码成功的 IR，负责检查形状、MatC 边界、配置值与动态索引。
 - 访存的基址来自标量 GPR；整块偏移按域倍增，gather 索引按 u32 解释。访存先检查 gather 长度，再检查基址/步长对齐，最后检查地址空间。store 在首次写之前预检全部地址，load 暂存有效区域并统一提交。索引与目的是同一 Vec 时仍使用操作前的索引。
-- `AddressSpace::contains` 接受的范围必须支持整段 read/write；失败时保持缓冲区与地址空间。SystemBus 优先按注册顺序匹配设备窗口，其余访问路由到主存。设备窗口之间不得重叠。
+- `AddressSpace::region` 分类整段地址，不触发设备副作用；`contains` 接受的范围必须支持整段读写。SystemBus 映射 16 KiB 共享 SPM（`0x40000000..0x40003fff`）和互不重叠的设备窗口。只有主存可取指；单条 NPU 访存的所有有效字节须同属主存或同属 SPM。
+- 模拟器与 DiffTest 参考模型均不模拟数据缓存，标量与 NPU 直接访问同一份主存和 SPM。Zicbom 按 `rs1` 原始字节地址检查 u48 范围和映射，不要求对齐，合法时不读写内存或设备。guest 须按 ISA 保留实际硬件所需的缓存维护与同步指令。
 - `-ffp-contract=off` 保留普通乘加的独立舍入；显式 FMA 使用 `std::fma`。`FpEnvGuard` 在 NPU 算术期间设置默认浮点环境并恢复宿主环境。归约树按相邻两两配对，奇数节点直通。argmax 忽略单侧 NaN，数值平局取较小索引，全 NaN 取第一个 lane 的原始位模式。
-- `Simulator::reset()` 清理架构状态与粘滞报告并进入 IDLE，`step()` 在 IDLE 时停止取指。`reset(entry_pc)` 执行初始化并启动新 kernel。两者均保留平台内存。DONE/FAULT 锁存到复位或下一次启动。`ERR_PC` 与 `ERR_ADDR` 各自保留首个有效报告，地址零是有效值。异步 NPU 访存错误只报告故障地址。顺序模型在指令步结束时已排空该步的工作，fence.mem、fence.all 和 fence.i 均可直接退休。
+- `Simulator::reset()` 清理架构状态与粘滞报告并进入 IDLE，`step()` 在 IDLE 时停止取指。`reset(entry_pc)` 执行初始化并启动新 kernel。两者均保留平台内存，重置同步序号。DONE/FAULT 锁存到复位或下一次启动。`ERR_PC` 与 `ERR_ADDR` 各自保留首个有效报告，地址零是有效值。异步 NPU 访存错误只报告故障地址。顺序模型中 `mark.spm` 分配的序号立即完成，`wait.spm` 等待未分配的序号触发 `CFG_USAGE_ERR`。
 - `kernel.end` 进入 DONE，runner 返回 0。`ebreak` 设置 EBREAK_STOP，runner 按测试平台约定读取 a0。监控器保留完整 64-bit 诊断，超出宿主退出码范围的非零值返回 1。
 
 - `StepStatus` 表示 retired/idle/done/fault。仅 `fault` 携带 `ErrorFlag`，直接用于诊断和主机粘滞位。`kernel.end` 返回 `done`，`ebreak` 报告 `ebreak_stop`，系统编码 `0x00000073` 报告 `illegal_inst`。

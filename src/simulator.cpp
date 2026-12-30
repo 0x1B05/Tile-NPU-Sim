@@ -15,6 +15,27 @@
 #include <variant>
 
 namespace tile_npu {
+namespace {
+
+ExecuteResult execute_sys(SysInstr instr, State &state, StepResult &result) {
+  switch (instr.op) {
+  case SysOp::mark_spm:
+    // Each prior transfer is already complete in the in-order functional model.
+    state.completed_ticket = state.next_ticket++;
+    state.scalar.write_x(instr.reg, state.completed_ticket);
+    return {};
+  case SysOp::wait_spm:
+    if (state.scalar.read_x(instr.reg) >= state.next_ticket)
+      return {.error = ErrorFlag::cfg_usage_err};
+    return {};
+  case SysOp::fence_mem:
+  case SysOp::fence_all: return {};
+  case SysOp::kernel_end: result.status = StepStatus::done; return {};
+  default: unreachable("invalid system instruction");
+  }
+}
+
+} // namespace
 
 void Simulator::reset() {
   halt_.reset();
@@ -41,16 +62,16 @@ StepResult Simulator::step() {
   std::array<std::byte, 4> instr_bytes{};
   if (pc % INSTR_BYTES)
     return halt({.status = StepStatus::fault, .error = ErrorFlag::inst_misalign, .pc = pc});
-  if (pc > U48_MAX || !memory_.read(pc, instr_bytes)) {
+  if (pc > U48_MAX || memory_.region(pc, INSTR_BYTES) != MemoryRegion::ram ||
+      !memory_.read(pc, instr_bytes)) {
     return halt({.status = StepStatus::fault, .error = ErrorFlag::inst_fault, .pc = pc});
   }
   const auto instr = load_le<std::uint32_t>(instr_bytes);
 
   // decode && execute
-#ifdef CONFIG_MTRACE
-  ExecContext ctx{state_, memory_, mtrace_active ? &mtrace_recorder_ : nullptr};
-#else
   ExecContext ctx{state_, memory_};
+#ifdef CONFIG_MTRACE
+  if (mtrace_active) ctx.trace = &mtrace_recorder_;
 #endif
   const auto decoded = decode(instr);
   StepResult result{.status = StepStatus::retired, .pc = pc, .instr = instr};
@@ -61,10 +82,7 @@ StepResult Simulator::step() {
                    [&ctx](const NpuConfigInstr &op) -> ExecuteResult {
                      return {.error = apply_config(ctx.state, op)};
                    },
-                   [&result](SysInstr op) -> ExecuteResult {
-                     if (op.op == SysOp::kernel_end) result.status = StepStatus::done;
-                     return {};
-                   },
+                   [&](SysInstr op) { return execute_sys(op, state_, result); },
                    [&ctx](const DecodedNpuInstr &decoded) { return exec_npu_instr(decoded, ctx); }},
         *decoded);
   } else {

@@ -161,6 +161,17 @@ std::string scalar_instr(const ScalarInstr &instr, std::uint64_t pc) {
   return out.str();
 }
 
+std::string sys_instr(SysInstr instr) {
+  switch (instr.op) {
+  case SysOp::fence_mem: return "fence.mem";
+  case SysOp::fence_all: return "fence.all";
+  case SysOp::kernel_end: return "kernel.end";
+  case SysOp::mark_spm: return "mark.spm " + x_reg(instr.reg);
+  case SysOp::wait_spm: return "wait.spm " + x_reg(instr.reg);
+  default: unreachable("invalid system instruction");
+  }
+}
+
 std::string npu_instr(const DecodedNpuInstr &instr) {
   std::ostringstream out;
   std::visit([&](const auto &op) { out << mnemonic(op) << ' '; }, instr);
@@ -263,10 +274,7 @@ std::string disassemble(std::uint64_t pc, const std::optional<DecodedInstr> &dec
   return std::visit(Overloaded{[&](const ScalarInstr &op) { return scalar_instr(op, pc); },
                                [](const DecodedNpuInstr &op) { return npu_instr(op); },
                                [](const NpuConfigInstr &op) { return config_instr(op); },
-                               [](SysInstr op) -> std::string {
-                                 constexpr std::array names{"fence.mem", "fence.all", "kernel.end"};
-                                 return names.at(static_cast<unsigned>(op.op));
-                               }},
+                               [](SysInstr op) { return sys_instr(op); }},
                     *decoded);
 }
 } // namespace tile_npu::trace

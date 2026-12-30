@@ -25,6 +25,8 @@
 .equ X_T5,   30
 .equ X_T6,   31
 
+.equ SPM_BASE, 0x40000000
+.equ SPM_SIZE, 0x4000
 
 .equ LT,  0
 .equ RT,  1
@@ -287,6 +289,8 @@
 .macro LTDEQUANT d, s, scale
     NPU_R 2, 2, 0, 1, \d, \s, \scale
 .endm
+
+# Global and shared SPM synchronization.
 .macro FENCE_MEM
     NPU_R 2, 7, 0, 0, 0
 .endm
@@ -295,6 +299,12 @@
 .endm
 .macro KERNEL_END
     NPU_R 2, 7, 0, 2, 0
+.endm
+.macro MARK_SPM d
+    NPU_R 2, 7, 0, 3, \d
+.endm
+.macro WAIT_SPM s
+    NPU_R 2, 7, 0, 4, 0, \s
 .endm
 
 # Zicbom: MISC-MEM, funct3 = 010, rd = x0.

@@ -33,7 +33,7 @@ namespace {
 
 constexpr std::size_t MIB = 1024 * 1024;
 
-bool load_image(const Image &image, Ram &memory) {
+bool load_image(const Image &image, AddressSpace &memory) {
   std::ifstream input(image.path, std::ios::binary | std::ios::ate);
   if (!input) {
     std::cerr << "cannot open image: " << image.path << '\n';
@@ -51,7 +51,8 @@ bool load_image(const Image &image, Ram &memory) {
     std::cerr << "cannot read image: " << image.path << '\n';
     return false;
   }
-  if (!memory.write(image.address, std::span<const std::byte>(bytes))) {
+  if (!is_storage(memory.region(image.address, bytes.size())) ||
+      !memory.write(image.address, bytes)) {
     std::cerr << "cannot load image at " << hex64(image.address) << ": " << image.path << '\n';
     return false;
   }
@@ -90,7 +91,8 @@ bool ensure_trace_dir(const Options &options) {
 }
 #endif
 
-bool write_dump(const Ram &memory, const DumpRange &range) {
+bool write_dump(const AddressSpace &memory, const DumpRange &range) {
+  if (!is_storage(memory.region(range.address, range.size))) return false;
   std::vector<std::byte> bytes(range.size);
   if (!memory.read(range.address, std::span<std::byte>(bytes))) return false;
   std::ofstream out(range.path, std::ios::binary);
@@ -155,8 +157,10 @@ int run_images(const Options &options) {
     return 1;
   }
   Ram ram(MEMORY_BASE, options.memory_mib * MIB);
+  SerialConsole serial(std::cout);
+  SystemBus bus(ram, {{&serial, SerialConsole::BASE, SerialConsole::SIZE}});
   for (const auto &image : options.images) {
-    if (!load_image(image, ram)) return 1;
+    if (!load_image(image, bus)) return 1;
   }
 #ifdef CONFIG_TRACE
   bool tracing = false;
@@ -168,9 +172,6 @@ int run_images(const Options &options) {
 #endif
   if (tracing && !ensure_trace_dir(options)) return 1;
 #endif
-  tile_npu::SerialConsole serial(std::cout);
-  tile_npu::SystemBus bus(
-      ram, {{&serial, tile_npu::SerialConsole::BASE, tile_npu::SerialConsole::SIZE}});
 #ifdef CONFIG_ITRACE
   std::ofstream itrace_log;
   std::optional<tile_npu::trace::ItraceWriter> itrace_writer;
@@ -198,7 +199,7 @@ int run_images(const Options &options) {
     mtrace_writer->write_header();
   }
 #endif
-  tile_npu::Simulator sim(bus);
+  Simulator sim(bus);
 #ifdef CONFIG_ITRACE
   if (itrace_writer) {
     sim.set_itrace_callback(std::ref(*itrace_writer));
@@ -240,7 +241,7 @@ int run_images(const Options &options) {
     mtrace_writer->flush();
   }
 #endif
-  if (options.dump_range && !write_dump(ram, *options.dump_range)) {
+  if (options.dump_range && !write_dump(bus, *options.dump_range)) {
     std::cerr << "cannot dump memory range to " << options.dump_range->path << '\n';
     return 1;
   }

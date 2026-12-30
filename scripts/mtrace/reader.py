@@ -225,7 +225,8 @@ class TraceReader:
     def _read_memory(self, cursor: _Cursor) -> Memory:
         flags = cursor.u8()
         pattern_code = flags & 0x3
-        region = _REGIONS[(flags >> 2) & 0x3]
+        spm = self.header.version >= 3 and flags & 0x80
+        region = "spm" if spm else _REGIONS[(flags >> 2) & 0x3]
         descriptors = ("", "md") if self.header.version >= 3 else _DESCRIPTORS
         descriptor = descriptors[(flags >> 4) & 0x3]
         order = "col" if flags & 0x40 else "row"

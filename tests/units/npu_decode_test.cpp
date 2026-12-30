@@ -56,7 +56,15 @@ TEST_CASE(isa_v1_decode_rejects_reserved_bits_and_operands) {
       bind_mem(lt, 20, 1, 20),
       bind_mem(vec, 0, 8),
       kernel_end() | (1u << 2),
-      npu_r(2, 7, 0, 3),
+      npu_r(2, 7, 0, 3, 0, 1), // mark.spm reserves src1.
+      npu_r(2, 7, 0, 4, 1),    // wait.spm reserves dst.
+      npu_r(2, 7, 1, 3),
+      npu_r(2, 7, 4, 4),
+      npu_r(2, 7, 0, 3, 0, 0, 1),
+      npu_r(2, 7, 0, 4, 0, 0, 0, 16),
+      npu_r(2, 7, 0, 5),
+      npu_r(2, 7, 0, 6),
+      npu_r(2, 7, 0, 7),
       npu_r(2, 3, 0, 0),
       npu_r(0, 6, 0, 0),
       npu_r(1, 4, 0, 0),
@@ -96,6 +104,8 @@ TEST_CASE(isa_v1_decode_accepts_register_and_immediate_boundaries) {
       fence_mem(),
       fence_all(),
       kernel_end(),
+      npu_r(2, 7, 0, 3), // mark.spm x0
+      npu_r(2, 7, 0, 4), // wait.spm x0
   };
   for (const auto word : legal)
     check_eq(decode(word).has_value(), true, std::to_string(word));
@@ -128,4 +138,8 @@ TEST_CASE(isa_v1_operand_fields_follow_each_format) {
       std::get<RowLaneInstr>(data(row_lane(RowLaneOp::insert_lane, 3, 0, 31, true)));
   check_eq(std::get<ScalarRegister>(indexed.src).index, 0u, "R src1 reads x0");
   check_eq(std::get<ScalarRegister>(indexed.index).index, 31u, "R src2 reads x31 when IS is set");
+  const auto mark = std::get<SysInstr>(decode(0x70c0007e).value()); // mark.spm x31
+  const auto wait = std::get<SysInstr>(decode(0x71000f82).value()); // wait.spm x31
+  check(mark.op == SysOp::mark_spm && mark.reg == 31, "mark.spm uses R dst");
+  check(wait.op == SysOp::wait_spm && wait.reg == 31, "wait.spm uses R src1");
 }

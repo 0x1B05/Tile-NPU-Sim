@@ -107,7 +107,8 @@ extern "C" bool difftest_npu_init(std::uint64_t base, std::size_t size, std::uin
 
 extern "C" bool difftest_npu_memcpy(std::uint64_t addr, void *buf, std::size_t size, bool to_ref) {
   if (!reference || (!buf && size)) return false;
-  auto &memory = reference->memory;
+  auto &memory = reference->bus;
+  if (!is_storage(memory.region(addr, size))) return false;
   auto bytes = std::span(static_cast<std::byte *>(buf), size);
   return to_ref ? memory.write(addr, bytes) : memory.read(addr, bytes);
 }

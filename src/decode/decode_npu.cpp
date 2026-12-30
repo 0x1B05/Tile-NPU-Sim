@@ -214,7 +214,11 @@ std::optional<DecodedInstr> decode_bind(std::uint32_t word) {
   }};
 }
 
-template <SysOp Op> std::optional<DecodedInstr> decode_sys(std::uint32_t) { return SysInstr{Op}; }
+template <SysOp Op> std::optional<DecodedInstr> decode_sys(std::uint32_t word) {
+  if constexpr (Op == SysOp::mark_spm) return SysInstr{Op, encoding::NpuR::from(word).dst};
+  if constexpr (Op == SysOp::wait_spm) return SysInstr{Op, encoding::NpuR::from(word).src1};
+  return SysInstr{Op};
+}
 
 // clang-format off
 constexpr DecodeEntry NPU_TABLE[] = {
@@ -288,6 +292,8 @@ constexpr DecodeEntry NPU_TABLE[] = {
     {"0111 000 000 00000 00000 00000 00000 10", decode_sys<SysOp::fence_mem>},
     {"0111 000 001 00000 00000 00000 00000 10", decode_sys<SysOp::fence_all>},
     {"0111 000 010 00000 00000 00000 00000 10", decode_sys<SysOp::kernel_end>},
+    {"0111 000 011 00000 00000 00000 ????? 10", decode_sys<SysOp::mark_spm>},
+    {"0111 000 100 00000 00000 ????? 00000 10", decode_sys<SysOp::wait_spm>},
 };
 // clang-format on
 

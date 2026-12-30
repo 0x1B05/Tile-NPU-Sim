@@ -1,5 +1,6 @@
 #include "framework.h"
 #include "guest/guest_image.h"
+#include "platform/bus.h"
 #include "platform/ram.h"
 #include "simulator.h"
 #include "utils/endian.h"
@@ -57,7 +58,8 @@ tile_npu::StepResult run_until_stop(tile_npu::Simulator &sim, tile_npu::Ram &mem
 
 tile_npu::State run_guest(std::string_view name) {
   tile_npu::Ram memory{IMAGE_BASE, 4096};
-  tile_npu::Simulator sim(memory);
+  tile_npu::SystemBus bus{memory};
+  tile_npu::Simulator sim(bus);
   load_image(memory, name);
   sim.reset(IMAGE_BASE);
   const auto result = run_until_stop(sim, memory);
@@ -154,4 +156,13 @@ TEST_CASE(npu_guest_sys) {
   const auto s = run_guest("sys");
   check_eq(s.scalar.read_x(10), 256u, "s.scalar.read_x(10)");
   check_eq(s.host.err_flags, 0u, "s.host.err_flags");
+}
+
+TEST_CASE(npu_guest_spm) {
+  const auto s = run_guest("spm");
+  check_eq(s.scalar.read_x(10), 1u, "first ticket");
+  check_eq(s.scalar.read_x(11), 3u, "mark.spm x0 consumes a ticket");
+  check_eq(hex(s.scalar.read_x(12)), hex(0x89abcdefu), "SPM gather lane 0");
+  check_eq(hex(s.scalar.read_x(13)), hex(0x11223344u), "SPM gather lane 1");
+  check_eq(hex(s.scalar.read_x(14)), hex(0x1122334489abcdefull), "main-memory round trip");
 }

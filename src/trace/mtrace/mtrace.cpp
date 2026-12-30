@@ -22,18 +22,6 @@ TraceEndpoint endpoint(NpuRegister reg, Shape shape, std::string_view part) {
           .part = part};
 }
 
-TraceRegion transfer_region(const AddressSpace &memory, std::span<const std::uint64_t> addresses,
-                            Shape shape, unsigned width) {
-  const auto region = memory.region(addresses.front(), width);
-  for (unsigned row = 0; row < shape.rows; ++row) {
-    for (unsigned col = row == 0 ? 1 : 0; col < shape.cols; ++col) {
-      if (memory.region(addresses[row * MATRIX_EXTENT + col], width) != region)
-        return TraceRegion::unknown;
-    }
-  }
-  return region;
-}
-
 TraceEndpoint memory_endpoint(const TraceEndpoint &reg) {
   return {.kind = TraceEndpointKind::memory, .bytes = reg.bytes, .elem = reg.elem};
 }
@@ -51,7 +39,7 @@ void trace_memory(const MemInstr &op, const ExecContext &ctx, Shape shape,
   event.dst[event.dst_count++] = op.is_store() ? mem : reg;
   event.mem = {.kind = op.reg.domain == NpuDomain::vec ? TraceMemoryKind::linear
                                                        : TraceMemoryKind::block,
-               .region = transfer_region(ctx.memory, addresses, shape, reg.elem),
+               .region = ctx.memory.region(addresses.front(), reg.elem),
                .addr = addresses.front(),
                .count = shape.cols,
                .stride = stride,
@@ -72,17 +60,18 @@ void trace_memory(const GatherInstr &op, const ExecContext &ctx, Shape shape,
   const auto reg = endpoint(op.dest, chunk, "dst");
   const auto index = endpoint({NpuDomain::vec, op.index_vec}, {1, 1}, "index");
   const auto md_id = register_binding(ctx.state, op.dest).md_id;
+  // Execution has already checked that all effective addresses share one region.
+  const auto region = ctx.memory.region(addresses.front(), reg.elem);
   const unsigned groups = vector ? shape.cols : shape.rows;
   for (unsigned i = 0; i < groups; ++i) {
-    const auto group = addresses.subspan(vector ? i : i * MATRIX_EXTENT, chunk.cols);
     TraceEvent event;
     event.op = trace::mnemonic(op);
     event.src[event.src_count++] = memory_endpoint(reg);
     event.src[event.src_count++] = index;
     event.dst[event.dst_count++] = reg;
     event.mem = {.kind = TraceMemoryKind::linear,
-                 .region = transfer_region(ctx.memory, group, chunk, reg.elem),
-                 .addr = group.front(),
+                 .region = region,
+                 .addr = addresses[vector ? i : i * MATRIX_EXTENT],
                  .count = chunk.cols,
                  .stride = reg.elem,
                  .elem = reg.elem,

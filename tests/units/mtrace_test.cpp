@@ -34,35 +34,37 @@ TEST_CASE(mtrace_gather_alias_uses_original_addresses) {
   check_eq(s.v[0].data[1], 30u, "aliased destination");
 }
 
-TEST_CASE(mtrace_routes_each_transfer_through_the_bus) {
-  constexpr auto base = SerialConsole::BASE;
-  Ram ram(base, 128);
+TEST_CASE(mtrace_records_spm_and_ram_but_not_faulting_mmio) {
+  Ram ram(CODE_BASE, 128);
   std::ostringstream output;
   SerialConsole serial(output);
-  SystemBus bus(ram, {{&serial, base, SerialConsole::SIZE}});
+  SystemBus bus(ram, {{&serial, SerialConsole::BASE, SerialConsole::SIZE}});
   Simulator sim(bus);
   std::vector<TraceRegion> regions;
   sim.set_mtrace_callback([&](const TraceEvent &e) { regions.push_back(e.mem.region); });
-  sim.reset(base + 64);
+  sim.reset(CODE_BASE);
   auto &s = sim.state();
-  s.scalar.write_x(1, base);
+  s.scalar.write_x(1, SPM_BASE);
+  s.scalar.write_x(2, CODE_BASE + 64);
+  s.scalar.write_x(3, SerialConsole::BASE);
   s.lt[0].binding.cfg_id = 1;
   s.mc[1] = {0, 0};
   s.lt[0].data[0] = 'X';
-  write_word(ram, base + 64, mem(NpuDomain::lt, MemOp::store, 0, 1));
-  write_word(ram, base + 68, mem(NpuDomain::lt, MemOp::load, 0, 1));
-  write_word(ram, base + 72, gather(NpuDomain::vec, 0, 1, 1));
-  check_eq(sim.step().status, StepStatus::retired, "serial store");
-  check(output.str() == "X", "serial route takes priority over RAM");
-  s.mc[1] = {1, 0};
-  check_eq(sim.step().status, StepStatus::retired, "strided block crosses regions");
   s.v[0].binding.cfg_id = 1;
   s.vc[1] = {1};
-  s.v[1].data = {2, 0};
-  check_eq(sim.step().status, StepStatus::retired, "gather spans RAM and serial");
-  check(regions == std::vector{TraceRegion::serial, TraceRegion::unknown, TraceRegion::ram,
-                               TraceRegion::serial},
-        "block and per-lane regions");
+  s.v[1].data = {1, 0};
+  write_word(ram, CODE_BASE, mem(NpuDomain::lt, MemOp::store, 0, 1));
+  write_word(ram, CODE_BASE + 4, gather(NpuDomain::vec, 0, 1, 1));
+  write_word(ram, CODE_BASE + 8, mem(NpuDomain::vec, MemOp::store, 0, 2));
+  write_word(ram, CODE_BASE + 12, mem(NpuDomain::lt, MemOp::store, 0, 3));
+  check_eq(sim.step().status, StepStatus::retired, "SPM store");
+  check_eq(sim.step().status, StepStatus::retired, "SPM gather");
+  check_eq(sim.step().status, StepStatus::retired, "RAM store");
+  check(sim.step().error == ErrorFlag::npu_mem_fault, "serial store faults");
+  check(output.str().empty(), "faulting store does not reach the serial device");
+  check(regions ==
+            std::vector{TraceRegion::spm, TraceRegion::spm, TraceRegion::spm, TraceRegion::ram},
+        "one event per block or gather lane, none for the faulting store");
 }
 
 TEST_CASE(mtrace_matc_accumulate_and_drain_add) {

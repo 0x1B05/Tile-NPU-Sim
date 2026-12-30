@@ -1,6 +1,8 @@
 #pragma once
 
+#include "common/constants.h"
 #include "platform/address_space.h"
+#include "platform/ram.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -10,10 +12,7 @@
 
 namespace tile_npu {
 
-// The platform bus: an address range claimed by a device routes to it (first
-// claim wins, so devices must not overlap), everything else to main memory.
-// A new device joins by registering its window here; the bus itself stays
-// unchanged.
+// Each hart has one fixed SPM. Device windows must not overlap it or each other.
 class SystemBus final : public AddressSpace {
 public:
   struct Device {
@@ -22,22 +21,21 @@ public:
     std::size_t size;
   };
 
-  SystemBus(AddressSpace &main, std::initializer_list<Device> devices);
+  explicit SystemBus(AddressSpace &main, std::initializer_list<Device> devices = {});
+  SystemBus(const SystemBus &) = delete;
+  SystemBus &operator=(const SystemBus &) = delete;
 
-#ifdef CONFIG_MTRACE
   MemoryRegion region(std::uint64_t address, std::size_t size) const override;
-#endif
 
   bool contains(std::uint64_t address, std::size_t size) const override;
   bool read(std::uint64_t address, std::span<std::byte> bytes) const override;
   bool write(std::uint64_t address, std::span<const std::byte> bytes) override;
 
 private:
-  // Device windows are fixed at registration, so routing only needs integer
-  // range checks instead of a virtual contains() call for every access.
   AddressSpace *route(std::uint64_t address, std::size_t size) const;
 
   AddressSpace &main_;
+  Ram spm_{SPM_BASE, SPM_SIZE};
   std::vector<Device> devices_;
 };
 

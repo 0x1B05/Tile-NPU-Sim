@@ -136,4 +136,8 @@ constexpr std::uint32_t fence_all() { return sys_instr(SysOp::fence_all); }
 
 constexpr std::uint32_t kernel_end() { return sys_instr(SysOp::kernel_end); }
 
+constexpr std::uint32_t mark_spm(unsigned rd) { return sys_instr(SysOp::mark_spm) | (rd << 2); }
+
+constexpr std::uint32_t wait_spm(unsigned rs1) { return sys_instr(SysOp::wait_spm) | (rs1 << 7); }
+
 } // namespace tile_npu::test

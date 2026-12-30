@@ -256,10 +256,17 @@ struct CfgBindInstr {
   bool memory;
 };
 
-enum class SysOp : std::uint8_t { fence_mem = 0b000, fence_all = 0b001, kernel_end = 0b010 };
+enum class SysOp : std::uint8_t {
+  fence_mem = 0b000,
+  fence_all = 0b001,
+  kernel_end = 0b010,
+  mark_spm = 0b011,
+  wait_spm = 0b100,
+};
 
 struct SysInstr {
   SysOp op;
+  RegisterIndex reg = 0; // xD for mark.spm, xS for wait.spm.
 };
 
 } // namespace tile_npu

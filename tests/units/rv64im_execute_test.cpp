@@ -322,6 +322,7 @@ void test_cbo() {
       i(0x0f, 2, 1, 0), // cbo.clean (x1)
       i(0x0f, 2, 2, 0), // cbo.flush (x1)
   };
+  constexpr auto last_spm = tile_npu::SPM_BASE + tile_npu::SPM_SIZE - 1;
   constexpr auto last_ram = CODE_BASE + 0x4f;
   Ram ram(CODE_BASE, 0x50);
   std::ostringstream out;
@@ -330,11 +331,10 @@ void test_cbo() {
   Simulator sim(bus);
 
   const std::array marker{std::byte{0xab}};
-  check(bus.write(last_ram, marker), "seed last byte");
+  check(bus.write(last_ram, marker) && bus.write(last_spm, marker), "seed last bytes");
   for (auto word : ops) {
     write_word(ram, CODE_BASE, word);
-    {
-      const auto addr = last_ram;
+    for (auto addr : {last_ram, last_spm}) {
       sim.reset(CODE_BASE);
       sim.state().scalar.write_x(1, addr);
       expect_step(sim.step(), std::nullopt, word);
@@ -346,7 +346,7 @@ void test_cbo() {
     expect_step(sim.step(), std::nullopt, word);
     check(out.str().empty(), "CBO must not write serial");
 
-    for (auto addr : {last_ram + 2, tile_npu::U48_MAX + 1 + last_ram}) {
+    for (auto addr : {last_spm + 2, tile_npu::U48_MAX + 1 + last_ram}) {
       sim.reset(CODE_BASE);
       sim.state().scalar.write_x(1, addr);
       expect_step(sim.step(), ErrorFlag::scalar_mem_fault, word, addr);

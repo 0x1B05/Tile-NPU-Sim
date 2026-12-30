@@ -14,11 +14,9 @@ class Ram final : public AddressSpace {
 public:
   Ram(std::uint64_t base, std::size_t size);
 
-#ifdef CONFIG_MTRACE
   MemoryRegion region(std::uint64_t address, std::size_t size) const override {
     return contains(address, size) ? MemoryRegion::ram : MemoryRegion::unknown;
   }
-#endif
 
   bool contains(std::uint64_t address, std::size_t size) const override;
   bool read(std::uint64_t address, std::span<std::byte> bytes) const override;

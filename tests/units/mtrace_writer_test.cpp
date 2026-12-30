@@ -92,6 +92,10 @@ TraceMemory read_memory(Cursor &cursor, std::uint64_t &prev_addr) {
   const auto flags = cursor.u8();
   memory.kind = static_cast<TraceMemoryKind>(flags & 0x3u);
   memory.region = static_cast<TraceRegion>((flags >> 2) & 0x3u);
+  if (flags & 0x80u) {
+    check_eq(memory.region, TraceRegion::unknown, "legacy reader sees unknown for SPM");
+    memory.region = TraceRegion::spm;
+  }
   memory.desc_kind = static_cast<TraceDescriptorKind>((flags >> 4) & 0x3u);
   memory.col_order = (flags & 0x40u) != 0;
   memory.desc_index = static_cast<std::uint8_t>(cursor.u8() & 0x1fu);
@@ -214,8 +218,8 @@ TEST_CASE(mtrace_writer_roundtrip) {
   store.dst[0] = {.kind = TraceEndpointKind::memory, .bytes = 8, .elem = 4};
   store.dst_count = 1;
   store.mem.kind = TraceMemoryKind::linear;
-  store.mem.region = TraceRegion::ram;
-  store.mem.addr = 0x80000000;
+  store.mem.region = TraceRegion::spm;
+  store.mem.addr = SPM_BASE;
   store.mem.elem = 4;
   store.mem.count = 2;
   store.mem.stride = 4;
@@ -273,7 +277,8 @@ TEST_CASE(mtrace_writer_roundtrip) {
   check_eq(events[0].dst[0].kind, TraceEndpointKind::lt, "load dst kind");
   check_eq(events[0].dst[0].index, std::uint8_t{0}, "load dst index");
   check_eq(events[0].mem.kind, TraceMemoryKind::block, "load block pattern");
-  check_eq(events[0].mem.addr, std::uint64_t{0x81000000}, "load address");
+  check_eq(events[0].mem.region, TraceRegion::ram, "load region");
+  check_eq(hex(events[0].mem.addr), hex(0x81000000u), "load address");
   check_eq(events[0].mem.row_stride, std::uint32_t{2}, "load row stride");
   check_eq(events[0].mem.desc_index, std::uint8_t{0}, "load descriptor");
 
@@ -287,7 +292,8 @@ TEST_CASE(mtrace_writer_roundtrip) {
 
   check(events[2].op == "vstore", "store op");
   check_eq(events[2].mem.kind, TraceMemoryKind::linear, "store linear pattern");
-  check_eq(events[2].mem.addr, std::uint64_t{0x80000000}, "store address delta");
+  check_eq(events[2].mem.region, TraceRegion::spm, "store region");
+  check_eq(hex(events[2].mem.addr), hex(SPM_BASE), "store address delta");
   check_eq(events[2].mem.count, std::uint32_t{2}, "store count");
   check_eq(events[2].mem.stride, std::uint32_t{4}, "store stride");
   check_eq(events[2].mem.desc_index, std::uint8_t{3}, "store descriptor");

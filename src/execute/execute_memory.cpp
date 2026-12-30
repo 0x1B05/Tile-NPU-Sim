@@ -37,11 +37,17 @@ ExecuteResult resolve_addresses(AccessInfo &access, const AddressSpace &memory, 
     return access_fault(ErrorFlag::npu_mem_misalign, access.base);
 
   const auto addr_view = matrix_view(access.addresses);
+  // A gather's base need not itself be accessed. The first effective element
+  // selects the region for the whole instruction, before any store or RF write.
+  auto region = MemoryRegion::unknown;
   for (unsigned row = 0; row < access.shape.rows; ++row) {
     for (unsigned col = 0; col < access.shape.cols; ++col) {
       const auto addr = access.base + offset(row, col);
-      if (addr > U48_MAX - (elem_bytes - 1) || !memory.contains(addr, elem_bytes))
+      if (addr > U48_MAX - (elem_bytes - 1)) return access_fault(ErrorFlag::npu_mem_fault, addr);
+      const auto current = memory.region(addr, elem_bytes);
+      if (!is_storage(current) || (region != MemoryRegion::unknown && current != region))
         return access_fault(ErrorFlag::npu_mem_fault, addr);
+      region = current;
       addr_view.at(row, col) = addr;
     }
   }

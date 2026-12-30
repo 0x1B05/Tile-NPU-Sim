@@ -90,6 +90,8 @@ struct State {
   std::array<MatrixConfig, NUM_CONFIG_REGS> mc{};
   std::array<VectorConfig, NUM_CONFIG_REGS> vc{};
   std::array<MemoryDescriptor, NUM_CONFIG_REGS> md{};
+  std::uint64_t next_ticket = 1;
+  std::uint64_t completed_ticket = 0;
   HostStatus host{};
 };
 
