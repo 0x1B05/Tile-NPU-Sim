@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tiny Qwen3 regression: guest snapshot and generated tokens vs NumPy.
 
-The snapshot guest writes named f32 records into a fixed RAM region. The simulator
+The snapshot guest writes named records into a fixed RAM region. The simulator
 dumps that region after the run, and this script compares the records and
 generated token ids with ref.py.
 

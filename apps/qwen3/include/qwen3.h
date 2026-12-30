@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 // Guest memory map (default 1 GiB):
+//   0x40000000  shared SPM: quantization/argmax scratch, then attention
 //   0x80000000  this image (code + rodata + data + bss, a few MB)
 //   0x80B00000  test snapshot region (4 MiB)
 //   0x80F00000  Q3P runtime prompt image
@@ -12,6 +13,7 @@
 //   0xB0000000  KV cache region (256 MB budget)
 //   0xC0000000  stack top
 
+#define ATTN_SPM_BASE 0x40000010ull
 #define SNAPSHOT_BASE 0x80B00000ull
 #define SNAPSHOT_SIZE (4ull << 20)
 #define KV_REGION_BASE 0xB0000000ull

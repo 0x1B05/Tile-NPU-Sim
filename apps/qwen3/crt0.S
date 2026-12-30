@@ -1,6 +1,5 @@
-# Bare-metal startup for the Qwen3 app. Zeroes .bss, sets the stack to the
-# app's reserved top of RAM, calls main, and stops on ebreak with main's
-# return value in a0.
+# Publish zeroed tensor buffers to the NPU one cache block at a time.
+    .include "npu.inc"
 
     .section .text.crt0, "ax", @progbits
     .globl _start
@@ -11,8 +10,15 @@ _start:
     la      t1, __bss_end
 1:  bgeu    t0, t1, 2f
     sd      zero, 0(t0)
-    addi    t0, t0, 8
+    sd      zero, 8(t0)
+    sd      zero, 16(t0)
+    sd      zero, 24(t0)
+    CBO_FLUSH X_T0
+    addi    t0, t0, 32
     j       1b
 2:  li      sp, STACK_TOP
     call    main
+    bnez    a0, 3f
+    KERNEL_END                  # Publish the snapshot to the host.
+3:
     ebreak

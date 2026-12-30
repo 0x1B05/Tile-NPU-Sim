@@ -49,7 +49,7 @@ struct qwen3_model {
   const void *layer_sections[MAX_LAYERS][SEC_COUNT];
 };
 
-static struct qwen3_model model;
+static struct qwen3_model model __attribute__((section(".bss.scalar")));
 
 static float x_buf[HIDDEN_CAP];
 static float h1[HIDDEN_CAP];
@@ -60,9 +60,16 @@ static float attn_buf[Q_DIM_CAP];
 static float q_buf[Q_DIM_CAP];
 static float k_buf[KV_DIM_CAP];
 static float v_buf[KV_DIM_CAP];
-static float scores[POS_CAP + 32];
 static float logits[VOCAB_CAP];
-static uint32_t rcp_word[1];
+
+// The PV kernels consume probabilities and reciprocal scales with scalar loads.
+// Decode reuses the first row of the four-row prefill scratch.
+struct attention_scratch {
+  uint32_t rcp[4];
+  float scores[4 * (POS_CAP + 32)];
+};
+static struct attention_scratch *const scratch = (struct attention_scratch *)ATTN_SPM_BASE;
+_Static_assert(ATTN_SPM_BASE + sizeof(*scratch) <= 0x40004000ull, "attention exceeds shared SPM");
 
 // Prefill chunk buffers: up to 32 token rows each, row stride = the vector dim.
 #define PREFILL_CHUNK_ROWS 32
@@ -77,7 +84,6 @@ static float pf_k[PREFILL_CHUNK_ROWS * KV_DIM_CAP];
 static float pf_v[PREFILL_CHUNK_ROWS * KV_DIM_CAP];
 static int8_t pf_xq[PREFILL_CHUNK_ROWS * HIDDEN_CAP];
 static float pf_xs[PREFILL_CHUNK_ROWS];
-static float pf_scores[4 * (POS_CAP + 32)];
 
 static char *const kv_region = (char *)KV_REGION_BASE;
 
@@ -174,15 +180,11 @@ void qwen3_init(uint32_t n_prompt) {
 }
 
 static void cache_append(uint32_t layer, uint32_t pos, const float *k, const float *v) {
-  // The scalar copy consumes K after the final RoPE store.
-  qwen3_fence_mem();
   for (uint32_t h = 0; h < model.n_kv_heads; ++h) {
     float *kd = (float *)(kv_k_ptr(layer, h) + pos * model.head_dim * 4);
     float *vd = (float *)(kv_v_ptr(layer, h) + pos * model.head_dim * 4);
-    for (uint32_t i = 0; i < model.head_dim; ++i) {
-      kd[i] = k[h * model.head_dim + i];
-      vd[i] = v[h * model.head_dim + i];
-    }
+    qwen3_copy_head(kd, k + h * model.head_dim, model.head_dim);
+    qwen3_copy_head(vd, v + h * model.head_dim, model.head_dim);
   }
 }
 
@@ -196,6 +198,7 @@ static void softmax_row(float *row, uint32_t n_padded, uint32_t n_keys, uint32_t
 }
 
 static void attention(uint32_t layer, uint32_t pos, const float *q, float *attn) {
+  float *scores = scratch->scores;
   const uint32_t group = model.n_q_heads / model.n_kv_heads;
   const uint32_t n_keys = pos + 1;
   const uint32_t n_padded = (n_keys + 31) & ~31u;
@@ -204,9 +207,10 @@ static void attention(uint32_t layer, uint32_t pos, const float *q, float *attn)
     const char *kb = kv_k_ptr(layer, kvh);
     const char *vb = kv_v_ptr(layer, kvh);
     qwen3_scores(q + h * model.head_dim, kb, model.head_dim * 4, scores, n_keys, model.head_dim);
-    softmax_row(scores, n_padded, n_keys, rcp_word);
+    softmax_row(scores, n_padded, n_keys, scratch->rcp);
+    qwen3_wait_spm();
     qwen3_pv(vb, model.head_dim * 4, scores, attn + h * model.head_dim, n_keys, model.head_dim,
-             rcp_word[0]);
+             scratch->rcp[0]);
   }
 }
 
@@ -215,6 +219,7 @@ static void attention(uint32_t layer, uint32_t pos, const float *q, float *attn)
 // scores with -inf before softmax.  The per-row score order is unchanged.
 static void attention_rows(uint32_t layer, uint32_t base_pos, const float *q, float *attn,
                            uint32_t rows) {
+  float *scores = scratch->scores;
   const uint32_t group = model.n_q_heads / model.n_kv_heads;
   for (uint32_t h = 0; h < model.n_q_heads; ++h) {
     const uint32_t kvh = h / group;
@@ -225,38 +230,37 @@ static void attention_rows(uint32_t layer, uint32_t base_pos, const float *q, fl
       const uint32_t n_keys_max = base_pos + r + 4;
       const uint32_t n_padded_max = (n_keys_max + 31) & ~31u;
       qwen3_scores4(q + r * model.q_dim + h * model.head_dim, model.q_dim * 4, kb,
-                    model.head_dim * 4, pf_scores, n_keys_max, model.head_dim);
-      uint32_t rcp4[4];
+                    model.head_dim * 4, scores, n_keys_max, model.head_dim);
       for (uint32_t rr = 0; rr < 4; ++rr) {
         const uint32_t n_keys = base_pos + r + rr + 1;
         const uint32_t n_padded = (n_keys + 31) & ~31u;
-        float *row = pf_scores + rr * n_padded_max;
-        softmax_row(row, n_padded, n_keys, &rcp4[rr]);
+        float *row = scores + rr * n_padded_max;
+        softmax_row(row, n_padded, n_keys, &scratch->rcp[rr]);
         // qwen3_pv4 uses the group's max key count; keys beyond this row's
         // padded softmax block were not exponentiated and must be zero.
         if (n_keys_max > n_padded) qwen3_mask_tail_zero(row + n_padded, 0);
       }
-      qwen3_pv4(vb, model.head_dim * 4, pf_scores, attn + r * model.q_dim + h * model.head_dim,
-                n_keys_max, model.head_dim, rcp4, model.q_dim * 4);
+      qwen3_wait_spm();
+      qwen3_pv4(vb, model.head_dim * 4, scores, attn + r * model.q_dim + h * model.head_dim,
+                n_keys_max, model.head_dim, scratch->rcp, model.q_dim * 4);
     }
     for (; r < rows; ++r) {
       const uint32_t n_keys = base_pos + r + 1;
       const uint32_t n_padded = (n_keys + 31) & ~31u;
-      qwen3_scores(q + r * model.q_dim + h * model.head_dim, kb, model.head_dim * 4, scores,
-                   n_keys, model.head_dim);
-      softmax_row(scores, n_padded, n_keys, rcp_word);
-      qwen3_pv(vb, model.head_dim * 4, scores,
-               attn + r * model.q_dim + h * model.head_dim, n_keys, model.head_dim,
-               rcp_word[0]);
+      qwen3_scores(q + r * model.q_dim + h * model.head_dim, kb, model.head_dim * 4, scores, n_keys,
+                   model.head_dim);
+      softmax_row(scores, n_padded, n_keys, scratch->rcp);
+      qwen3_wait_spm();
+      qwen3_pv(vb, model.head_dim * 4, scores, attn + r * model.q_dim + h * model.head_dim, n_keys,
+               model.head_dim, scratch->rcp[0]);
     }
   }
 }
 
 #if QWEN3_SNAPSHOT
-static int snapshot_enabled = 0;
+static int snapshot_enabled __attribute__((section(".bss.scalar")));
 
 static void snapshot_capture_layer0(void) {
-  qwen3_fence_mem();
   snapshot_add("l0_x", SNAPSHOT_F32, x_buf, model.hidden);
   snapshot_add("l0_q", SNAPSHOT_F32, q_buf, model.q_dim);
   snapshot_add("l0_k", SNAPSHOT_F32, k_buf, model.kv_dim);
@@ -274,7 +278,8 @@ static void snapshot_capture_final(void) {
 }
 #endif
 
-static uint32_t qwen3_forward_impl(uint32_t token, uint32_t pos, int want_logits, int update_cache) {
+static uint32_t qwen3_forward_impl(uint32_t token, uint32_t pos, int want_logits,
+                                   int update_cache) {
   uint32_t xs;
   qwen3_embed(model.embed, model.embed_s, token, x_buf, model.hidden, model.vocab);
   for (uint32_t L = 0; L < model.n_layers; ++L) {
@@ -289,8 +294,8 @@ static uint32_t qwen3_forward_impl(uint32_t token, uint32_t pos, int want_logits
     const float *sin_p = model.rope_sin + pos * (model.head_dim / 2);
     for (uint32_t h = 0; h < model.n_q_heads; ++h) {
       if (model.head_dim >= 64) {
-        qwen3_rmsnorm_rope(q_buf + h * model.head_dim, sec[SEC_QN], cos_p, sin_p,
-                           model.head_dim, model.eps_bits, inv_n_bits(model.head_dim));
+        qwen3_rmsnorm_rope(q_buf + h * model.head_dim, sec[SEC_QN], cos_p, sin_p, model.head_dim,
+                           model.eps_bits, inv_n_bits(model.head_dim));
       } else {
         qwen3_rmsnorm(q_buf + h * model.head_dim, sec[SEC_QN], q_buf + h * model.head_dim,
                       model.head_dim, model.eps_bits, inv_n_bits(model.head_dim));
@@ -299,8 +304,8 @@ static uint32_t qwen3_forward_impl(uint32_t token, uint32_t pos, int want_logits
     }
     for (uint32_t h = 0; h < model.n_kv_heads; ++h) {
       if (model.head_dim >= 64) {
-        qwen3_rmsnorm_rope(k_buf + h * model.head_dim, sec[SEC_KN], cos_p, sin_p,
-                           model.head_dim, model.eps_bits, inv_n_bits(model.head_dim));
+        qwen3_rmsnorm_rope(k_buf + h * model.head_dim, sec[SEC_KN], cos_p, sin_p, model.head_dim,
+                           model.eps_bits, inv_n_bits(model.head_dim));
       } else {
         qwen3_rmsnorm(k_buf + h * model.head_dim, sec[SEC_KN], k_buf + h * model.head_dim,
                       model.head_dim, model.eps_bits, inv_n_bits(model.head_dim));
@@ -425,8 +430,7 @@ uint32_t qwen3_prefill(const uint32_t *tokens, uint32_t n) {
 
   const uint32_t last_row = (n - 1) % PREFILL_CHUNK_ROWS;
   const float *last_x = pf_x + last_row * model.hidden;
-  qwen3_rmsnorm(last_x, model.fin_norm, h1, model.hidden, model.eps_bits,
-                inv_n_bits(model.hidden));
+  qwen3_rmsnorm(last_x, model.fin_norm, h1, model.hidden, model.eps_bits, inv_n_bits(model.hidden));
   const uint32_t xs = qwen3_quant_act(h1, model.hidden);
   qwen3_matvec_q(model.embed, model.embed_s, logits, model.vocab, model.hidden, xs);
   return qwen3_argmax(logits, model.vocab);

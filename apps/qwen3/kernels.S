@@ -2,9 +2,34 @@
 # to slot zero at call boundaries. Kernels restore any bindings they borrow.
     .include "npu.inc"
     .text
-    .globl qwen3_fence_mem
-qwen3_fence_mem:
+
+    .globl qwen3_wait_spm
+qwen3_wait_spm:
+    MARK_SPM X_T0
+    WAIT_SPM X_T0
+    ret
+
+# Snapshot sources are NPU-owned tensors. Drop any lines from earlier probes.
+    .globl qwen3_readback
+qwen3_readback:
     FENCE_MEM
+    add a1, a0, a1
+    andi a0, a0, -32
+1:  bgeu a0, a1, 2f
+    CBO_INVAL X_A0
+    addi a0, a0, 32
+    j 1b
+2:  ret
+
+# Copy a KV head (32, 64 or 128 elements) without passing through the scalar cache.
+    .globl qwen3_copy_head
+qwen3_copy_head:
+1:  VLOAD 0, X_A1
+    VSTORE 0, X_A0
+    addi a1, a1, 128
+    addi a0, a0, 128
+    addi a2, a2, -32
+    bnez a2, 1b
     ret
 
 # Quantize the zero-padded input (up to three 32x32 tiles). lt2..lt4 stay
@@ -37,11 +62,11 @@ qwen3_quant_act:
 .Lqa_done:
     VC_SETI 1, 0
     BIND_CFG VEC, 0, 1
-    addi sp, sp, -16
-    VSTORE 0, X_SP
-    FENCE_MEM
-    lw a0, 0(sp)
-    addi sp, sp, 16
+    li t0, SPM_BASE
+    VSTORE 0, X_T0
+    MARK_SPM X_T1
+    WAIT_SPM X_T1
+    lw a0, 0(t0)
     BIND_CFG VEC, 0, 0
     ret
 
@@ -511,7 +536,6 @@ qwen3_softmax_exp:
     VREDUCE 0, 4, 2                       # v4 = sum in every lane
     VRCP    4, 4
     VSTORE 4, X_A3
-    FENCE_MEM                   # scores and rcp are read by scalar code
     BIND_CFG VEC, 4, 0
     ret
 
@@ -571,7 +595,6 @@ qwen3_softmax_exp_masked:
     VREDUCE 0, 4, 2                       # v4 = sum in every lane
     VRCP    4, 4
     VSTORE 4, X_A4
-    FENCE_MEM                   # scores and rcp are read by scalar code
     BIND_CFG VEC, 4, 0
     ret
 
@@ -878,9 +901,9 @@ qwen3_embed:
 
     .globl qwen3_argmax
 qwen3_argmax:
-    # Reduce 32 rows at a time. Spill only the winning column and value
-    # for each tile; compare f32 candidates by signed magnitude on RV64IM.
-    addi sp, sp, -16
+    # Exchange the winning row and value via SPM. Reuse the row slot for
+    # the column only if the tile beats the current best.
+    li t6, SPM_BASE
     li t0, 0                      # tile base in elements
     li t1, -2147483648            # smaller than the key for negative infinity
     li t2, 0                      # first index also covers all-NaN input
@@ -900,10 +923,11 @@ qwen3_argmax:
     ALOAD 0, X_A0
     AREDUCE_ARGMAX 3, 4, 0
     VREDUCE_ARGMAX 5, 6, 4
-    VSTORE 5, X_SP
-    VSTORE 6, X_SP, 4
-    FENCE_MEM
-    lw a2, 4(sp)
+    VSTORE 5, X_T6
+    VSTORE 6, X_T6, 4
+    MARK_SPM X_T4
+    WAIT_SPM X_T4
+    lw a2, 4(t6)
     slliw a3, a2, 1
     srliw a3, a3, 1               # abs bits
     li a4, 0x7f800000
@@ -912,11 +936,12 @@ qwen3_argmax:
     neg a3, a3                    # both signed zeros have key 0
 2:  ble a3, t1, .Lam_next
     mv t1, a3
-    lw a2, 0(sp)
+    lw a2, 0(t6)
     VBROADCAST 7, 3, X_A2, 1
-    VSTORE 7, X_SP
-    FENCE_MEM
-    lw a3, 0(sp)
+    VSTORE 7, X_T6
+    MARK_SPM X_T4
+    WAIT_SPM X_T4
+    lw a3, 0(t6)
     slli a2, a2, 5
     add t2, t0, a2
     add t2, t2, a3
@@ -929,5 +954,4 @@ qwen3_argmax:
     BIND_CFG ACC, 0, 0
     BIND_CFG VEC, 3, 0, 4
     mv a0, t2
-    addi sp, sp, 16
     ret

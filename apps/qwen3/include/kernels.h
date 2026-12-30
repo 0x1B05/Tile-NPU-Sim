@@ -33,4 +33,6 @@ void qwen3_embed(const int8_t *table, const float *scales, uint32_t id, float *o
                  uint32_t vocab);
 uint32_t qwen3_argmax(const float *x, uint32_t n);
 
-void qwen3_fence_mem(void);
+void qwen3_copy_head(float *dst, const float *src, uint32_t head_dim);
+void qwen3_wait_spm(void);
+void qwen3_readback(const void *data, uint32_t bytes);

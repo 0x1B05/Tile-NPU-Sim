@@ -187,4 +187,4 @@ A fixed-seed random tiny model exercises the same path without any download, and
 python3 tests/run.py qwen3 --build
 ```
 
-The runner builds `qwen3_snapshot_app`, generates the tiny model/prompt/reference, runs it under `sim`, and compares the snapshot records and generated tokens against the NumPy reference. It reports a clear error when `sim`, Python, or NumPy is unavailable.
+The runner builds `qwen3_snapshot_app` and generates the tiny model, prompt and reference. The guest uses SPM for quantization scales, attention scratch and per-tile argmax results. Snapshots use explicit cache maintenance for NPU-written RAM.

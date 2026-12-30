@@ -1,6 +1,7 @@
 #include "snapshot.h"
 
 #include "console.h"
+#include "kernels.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -22,7 +23,8 @@ static void copy_name(char dst[8], const char name[8]) {
   for (size_t i = 0; i < 8; ++i) {
     dst[i] = name[i];
     if (name[i] == '\0') {
-      for (++i; i < 8; ++i) dst[i] = '\0';
+      for (++i; i < 8; ++i)
+        dst[i] = '\0';
       break;
     }
   }
@@ -50,11 +52,14 @@ void snapshot_add(const char name[8], uint32_t kind, const void *data, uint32_t 
   record->kind = kind;
   record->count = count;
   record->bytes = data_bytes;
-  for (size_t i = 0; i < 3; ++i) record->reserved[i] = 0;
+  for (size_t i = 0; i < 3; ++i)
+    record->reserved[i] = 0;
 
   uint8_t *dst = bytes() + used + sizeof(*record);
   const uint8_t *src = (const uint8_t *)data;
-  for (uint32_t i = 0; i < data_bytes; ++i) dst[i] = src[i];
+  qwen3_readback(src, data_bytes);
+  for (uint32_t i = 0; i < data_bytes; ++i)
+    dst[i] = src[i];
 
   h->used = used + sizeof(*record) + data_bytes;
   ++h->records;
