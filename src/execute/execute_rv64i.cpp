@@ -162,6 +162,13 @@ ExecuteResult execute_rv64i(const ScalarInstr &instr, ExecContext &ctx) {
   // Stores complete synchronously, and fetch reads the same memory on every step.
   case ScalarOp::fence:
   case ScalarOp::fence_i: return {};
+  case ScalarOp::cbo_inval:
+  case ScalarOp::cbo_clean:
+  case ScalarOp::cbo_flush:
+    // Without a data cache, Zicbom only validates the original byte address.
+    if (lhs > U48_MAX || !ctx.memory.contains(lhs, 1))
+      return access_fault(ErrorFlag::scalar_mem_fault, lhs);
+    return {};
   case ScalarOp::ebreak:  return {.error = ErrorFlag::ebreak_stop};
 
   default: return {.error = ErrorFlag::illegal_inst};

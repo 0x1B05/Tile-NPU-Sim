@@ -2,7 +2,7 @@
 
 ## 项目与职责
 
-本仓库为 C++20 功能模拟器：单 hart、按程序序同步执行 RV64IM、Zifencei 与 NPU 指令。核心为内部静态库 `sim_core`；默认 target `sim` 是用于程序运行和调试的二进制，命令行由 CLI11 解析。使用方法见 `README.md`；本文件维护开发约定和模块边界。
+本仓库为 C++20 功能模拟器：单 hart、按程序序同步执行 RV64IM、Zifencei、Zicbom 与 NPU 指令。核心为内部静态库 `sim_core`；默认 target `sim` 是用于程序运行和调试的二进制，命令行由 CLI11 解析。使用方法见 `README.md`；本文件维护开发约定和模块边界。
 
 ISA 手册位于相邻仓库 `../Tile-NPU-ISA/`，指令语义与编码位段以 `tile-npu-isa.typ` 和 `rivet/*.yaml` 为准。发现手册与实现不一致时默认修模拟器；需要调整 ISA 时先澄清手册，再同步实现与测试。只有编码或布局变化才更新编码设计说明和 Rivet 文件。
 

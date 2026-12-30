@@ -1,6 +1,6 @@
 # Tile-NPU functional simulator
 
-A functional simulator for the [Tile-NPU ISA](https://github.com/0x1B05/Tile-NPU-ISA): a single-hart, in-order model that executes 32-bit RV64IM and Zifencei scalar instructions together with Tile-NPU ISA v1.0. LT and RT hold signed byte matrices, Acc and Vec hold 32-bit elements, and MMA accumulates into four i32 MatC registers. MC/VC shape slots and MD stride slots are shared through per-register bindings. Slot zero supplies full shapes and contiguous strides. `fence.i` retires without additional work because stores complete synchronously and every fetch reads the same memory.
+A functional simulator for the [Tile-NPU ISA](https://github.com/0x1B05/Tile-NPU-ISA): a single-hart, in-order model that executes 32-bit RV64IM, Zifencei and Zicbom scalar instructions together with Tile-NPU ISA v1.0. LT and RT hold signed byte matrices, Acc and Vec hold 32-bit elements, and MMA accumulates into four i32 MatC registers. MC/VC shape slots and MD stride slots are shared through per-register bindings. Slot zero supplies full shapes and contiguous strides.
 
 ## Build and test
 

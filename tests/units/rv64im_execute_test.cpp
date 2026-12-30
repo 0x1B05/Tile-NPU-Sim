@@ -1,4 +1,6 @@
 #include "monitor/monitor.h"
+#include "platform/bus.h"
+#include "platform/serial.h"
 #include "simulator.h"
 #include "units/execute_helpers.h"
 
@@ -6,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -14,6 +17,7 @@ using namespace tile_npu::test;
 namespace {
 using tile_npu::ErrorFlag;
 using tile_npu::Ram;
+using tile_npu::SerialConsole;
 using tile_npu::Simulator;
 using tile_npu::StepResult;
 using tile_npu::StepStatus;
@@ -312,6 +316,46 @@ void test_stores() {
            "crossing store preserves source register");
 }
 
+void test_cbo() {
+  constexpr std::array ops{
+      i(0x0f, 2, 0, 0), // cbo.inval (x1)
+      i(0x0f, 2, 1, 0), // cbo.clean (x1)
+      i(0x0f, 2, 2, 0), // cbo.flush (x1)
+  };
+  constexpr auto last_ram = CODE_BASE + 0x4f;
+  Ram ram(CODE_BASE, 0x50);
+  std::ostringstream out;
+  SerialConsole serial(out);
+  tile_npu::SystemBus bus(ram, {{&serial, SerialConsole::BASE, SerialConsole::SIZE}});
+  Simulator sim(bus);
+
+  const std::array marker{std::byte{0xab}};
+  check(bus.write(last_ram, marker), "seed last byte");
+  for (auto word : ops) {
+    write_word(ram, CODE_BASE, word);
+    {
+      const auto addr = last_ram;
+      sim.reset(CODE_BASE);
+      sim.state().scalar.write_x(1, addr);
+      expect_step(sim.step(), std::nullopt, word);
+      std::array<std::byte, 1> after{};
+      check(bus.read(addr, after) && after == marker, "CBO leaves memory unchanged");
+    }
+    sim.reset(CODE_BASE);
+    sim.state().scalar.write_x(1, SerialConsole::BASE);
+    expect_step(sim.step(), std::nullopt, word);
+    check(out.str().empty(), "CBO must not write serial");
+
+    for (auto addr : {last_ram + 2, tile_npu::U48_MAX + 1 + last_ram}) {
+      sim.reset(CODE_BASE);
+      sim.state().scalar.write_x(1, addr);
+      expect_step(sim.step(), ErrorFlag::scalar_mem_fault, word, addr);
+      check_eq(hex(sim.state().host.err_pc), hex(CODE_BASE), "CBO fault PC");
+      check_eq(hex(sim.state().host.err_addr), hex(addr), "full CBO byte address");
+    }
+  }
+}
+
 void test_m_extension() {
   constexpr std::array cases{
       RegisterCase{"mul", r(0x33, 0, 1), 7, 3, 21},
@@ -393,6 +437,8 @@ TEST_CASE(rv64im_execute_control_flow) { test_control_flow(); }
 TEST_CASE(rv64im_execute_loads) { test_loads(); }
 
 TEST_CASE(rv64im_execute_stores) { test_stores(); }
+
+TEST_CASE(zicbom_execute_byte_address_and_fault_reporting) { test_cbo(); }
 
 TEST_CASE(rv64im_execute_m_extension) { test_m_extension(); }
 

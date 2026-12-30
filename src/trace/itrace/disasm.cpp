@@ -153,6 +153,9 @@ std::string scalar_instr(const ScalarInstr &instr, std::uint64_t pc) {
   case ScalarOp::remuw: out << "remuw " << rd << ", " << rs1 << ", " << rs2; break;
   case ScalarOp::fence: out << "fence"; break;
   case ScalarOp::fence_i: out << "fence.i"; break;
+  case ScalarOp::cbo_inval: out << "cbo.inval 0(" << rs1 << ")"; break;
+  case ScalarOp::cbo_clean: out << "cbo.clean 0(" << rs1 << ")"; break;
+  case ScalarOp::cbo_flush: out << "cbo.flush 0(" << rs1 << ")"; break;
   case ScalarOp::ebreak: out << "ebreak"; break;
   }
   return out.str();

@@ -43,6 +43,11 @@ template <ScalarOp Op> std::optional<DecodedInstr> no_operands(std::uint32_t) {
   return ScalarInstr{Op, {0, 0, 0}};
 }
 
+// Zicbom uses bits [31:20] to select the operation, not an address offset.
+template <ScalarOp Op> std::optional<DecodedInstr> decode_cbo(std::uint32_t word) {
+  return ScalarInstr{Op, {0, RiscvI::from(word).src1, 0}};
+}
+
 // Base implementations ignore FENCE's reserved rd, rs1, and fm settings.
 std::optional<DecodedInstr> decode_fence(std::uint32_t word) {
   return ScalarInstr{
@@ -125,6 +130,9 @@ constexpr DecodeEntry RV64IM_TABLE[] = {
     // misc-mem / system
     {"??????? ????? ????? 000 ????? 00011 11", decode_fence},
     {"??????? ????? ????? 001 ????? 00011 11", no_operands<ScalarOp::fence_i>},
+    {"0000000 00000 ????? 010 00000 00011 11", decode_cbo<ScalarOp::cbo_inval>},
+    {"0000000 00001 ????? 010 00000 00011 11", decode_cbo<ScalarOp::cbo_clean>},
+    {"0000000 00010 ????? 010 00000 00011 11", decode_cbo<ScalarOp::cbo_flush>},
     {"0000000 00001 00000 000 00000 11100 11", no_operands<ScalarOp::ebreak>},
 };
 

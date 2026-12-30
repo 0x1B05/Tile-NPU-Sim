@@ -81,6 +81,9 @@ TEST_CASE(itrace_isa_v1_assembly) {
       {fence_mem(), "fence.mem"},
       {fence_all(), "fence.all"},
       {kernel_end(), "kernel.end"},
+      {0x0005200f, "cbo.inval 0(a0)"},
+      {0x0015200f, "cbo.clean 0(a0)"},
+      {0x0025200f, "cbo.flush 0(a0)"},
       {0xffffffff, "illegal"},
   };
   for (auto [word, expected] : cases)

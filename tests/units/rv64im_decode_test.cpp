@@ -167,6 +167,9 @@ TEST_CASE(rv64im_decode) {
       Case{"fence.i", 0x0000100fu, ScalarOp::fence_i, 0, 0, 0, 0},
       Case{"fence.i ignores unused fields", i(0x0f, 1, 0xfff, 31, 31), ScalarOp::fence_i, 0, 0, 0,
            0},
+      Case{"cbo.inval", i(0x0f, 2, 0, 0, 0), ScalarOp::cbo_inval, 0, 0, 0, 0},
+      Case{"cbo.clean", i(0x0f, 2, 1, 0, 5), ScalarOp::cbo_clean, 0, 5, 0, 0},
+      Case{"cbo.flush", i(0x0f, 2, 2, 0, 31), ScalarOp::cbo_flush, 0, 31, 0, 0},
       Case{"ebreak", 0x00100073u, ScalarOp::ebreak, 0, 0, 0, 0},
   };
   check_cases(control_cases);
@@ -194,8 +197,13 @@ TEST_CASE(rv64im_decode) {
       s(4, 0),           // STORE funct3=100 is reserved.
       b(2, 0),           // BRANCH funct3=010 is reserved.
       i(0x67, 1, 0),     // JALR funct3 must be zero.
-      i(0x0f, 2, 0),     // MISC-MEM funct3=010 is not implemented.
-      0xffffffffu,       // All-ones 32-bit instruction encoding is illegal.
+      i(0x0f, 2, 0),     // Zicbom requires rd=x0.
+      i(0x0f, 2, 1, 1),
+      i(0x0f, 2, 2, 31),
+      i(0x0f, 2, 3, 0), // Reserved CBO operation.
+      i(0x0f, 2, 4, 0), // cbo.zero belongs to Zicboz.
+      i(0x0f, 2, 0x800, 0),
+      0xffffffffu, // All-ones 32-bit instruction encoding is illegal.
   };
   check_illegal(illegal_cases);
 

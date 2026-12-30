@@ -33,6 +33,7 @@ enum class ScalarOp {
   addw,  subw,   sllw,   srlw,  sraw,                     // op-32
   fence, ebreak,                                         // misc-mem / system
   fence_i,                                                // Zifencei
+  cbo_inval, cbo_clean, cbo_flush,                         // Zicbom
 
   // RV64M
   mul,   mulh,   mulhsu, mulhu, div,   divu,  rem,  remu, // M op

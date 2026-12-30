@@ -296,3 +296,17 @@
 .macro KERNEL_END
     NPU_R 2, 7, 0, 2, 0
 .endm
+
+# Zicbom: MISC-MEM, funct3 = 010, rd = x0.
+.macro CBO op, base
+    .word ((\op)<<20) | ((\base)<<15) | (2<<12) | 0x0f
+.endm
+.macro CBO_INVAL base
+    CBO 0, \base
+.endm
+.macro CBO_CLEAN base
+    CBO 1, \base
+.endm
+.macro CBO_FLUSH base
+    CBO 2, \base
+.endm
